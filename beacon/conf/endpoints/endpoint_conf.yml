@@ -1,0 +1,36 @@
+endpoints:
+
+  analyses:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+
+  biosamples:
+    enabled: true
+    model: omop
+    connection: postgresql_omop
+
+  cohorts:
+    enabled: true
+    model: omop
+    connection: postgresql_omop
+
+  datasets:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+
+  g_variants:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+
+  individuals:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: postgresql_omop
+  
+  runs:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo

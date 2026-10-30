@@ -191,6 +191,17 @@ def load_types_of_results(self, response_type):
         )
     version = version_catch.group(1)
     underscored_version = version.replace(".", "_")
+
+    # Get the model configured for the requested endpoint
+    entry_type = self.request_attributes.entry_type
+    with open("/beacon/conf/endpoints/endpoint_conf.yml", "r") as pfile:
+        endpoints_conf = yaml.safe_load(pfile)
+    endpoint_config = endpoints_conf["endpoints"].get(entry_type)
+    if endpoint_config is None:
+        raise ValueError("No endpoint configuration found for '{}'".format(entry_type))
+    if not endpoint_config.get("enabled", False):
+        raise ValueError("Endpoint '{}' is disabled".format(entry_type))
+    selected_model = endpoint_config["model"]
     # Check models_conf.yml modification time
     config_mtime = os.stat(
         _MODELS_CONF_PATH
@@ -209,6 +220,7 @@ def load_types_of_results(self, response_type):
     cache_key = (
         response_type,
         underscored_version,
+        selected_model,
     )
     if cache_key in _RESULT_TYPES_CACHE:
         return _RESULT_TYPES_CACHE[cache_key]
@@ -244,6 +256,13 @@ def load_types_of_results(self, response_type):
         subdirs = os.listdir(
             _MODELS_BASE_PATH + "/" + folder
         )
+        # Only load validators belonging to the configured model
+        if "/" not in selected_model:
+            if folder != selected_model:
+                continue
+        else:
+            if folder != selected_model.split("/")[0]:
+                continue
         # Check if top-level model is enabled
         if folder in models_confile:
             if models_confile[
@@ -302,6 +321,12 @@ def load_types_of_results(self, response_type):
 
         # Nested model directories
         for subfolder in subdirs:
+            if "/" in selected_model:
+                selected_folder, selected_subfolder = selected_model.split("/", 1)
+                if folder != selected_folder or subfolder != selected_subfolder:
+                    continue
+            else:
+                continue
             model_path = (
                 _MODELS_BASE_PATH
                 + "/"
@@ -627,3 +652,22 @@ def get_modules_confiles():
                             list_of_confiles.append(entry_type_confile)
     return list_of_confiles
     
+def get_endpoint_lookup_override(pre_entry_type, entry_type):
+    with open("/beacon/conf/endpoints/endpoints_conf.yml", "r") as pfile:
+        endpoints_conf = yaml.safe_load(pfile) or {}
+
+    endpoint_conf = endpoints_conf.get("endpoints", {}).get(pre_entry_type, {})
+    lookups = endpoint_conf.get("lookups", {})
+
+    for lookup in lookups.values():
+        endpoint_name = lookup.get("endpoint_name", "")
+        endpoint_splitted = endpoint_name.split("/")
+
+        if (
+            len(endpoint_splitted) == 3
+            and endpoint_splitted[0] == pre_entry_type
+            and endpoint_splitted[2] == entry_type
+        ):
+            return lookup
+
+    return None
