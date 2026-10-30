@@ -279,3 +279,51 @@ async def get_individuals_of_biosample(entry_id: Optional[str], qparams: Request
     docs = iso(docs)
     
     return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_cohort_of_biosample(entry_id: Optional[str], qparams: RequestParams = RequestParams()):
+    from beacon.models.omop.connections.postgresql.cohorts import create_cohort_model
+    cdm_cohort_def = get_table("cohort_definition", schema="cdm")
+    cdm_cohort = get_table("cohort", schema="cdm")
+    cdm_specimen = get_table("specimen", schema="cdm")
+    biosample_id = int(entry_id)
+
+    async with client.connect() as conn:
+        query = select(cdm_specimen.c.person_id).where(cdm_specimen.c.specimen_id == biosample_id)
+        result = await conn.execute(query)
+        person_id = result.scalar_one()
+
+        query = select(
+            cdm_cohort.c.cohort_definition_id
+        ).where(cdm_cohort.c.subject_id == person_id)
+        result = await conn.execute(query)
+        cohort_ids = [row["cohort_definition_id"] for row in result.mappings().all()]
+        
+        records_query = select(
+            cdm_cohort_def.c.cohort_definition_id,
+            cdm_cohort_def.c.cohort_definition_name,
+            cast(cdm_cohort_def.c.cohort_initiation_date, String)
+        ).where(cdm_cohort_def.c.cohort_definition_id.in_(cohort_ids))
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+        docs = []
+        for cohort in records:
+            cohort_id = cohort["cohort_definition_id"]
+            dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
+            stmt = select(cdm_cohort.c.subject_id).where(
+                cdm_cohort.c.cohort_definition_id == cohort_id
+            )
+            result_individuals = await conn.execute(stmt)
+            rows = result_individuals.mappings().all()
+            individuals = [row["subject_id"] for row in rows]
+            cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
+            cohort_model = await create_cohort_model(cohortBasicInfo)
+            if cohort_model is not None:
+                docs.append(cohort_model)
+
+    count = len(records)
+
+    return DefaultSchemas.COHORTS, count, docs

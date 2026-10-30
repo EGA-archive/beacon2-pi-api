@@ -24,6 +24,12 @@ async def execute_function(self, datasets):
             self.request_attributes.entry_id,
             self.request_attributes.qparams,
         )
+    elif (self.request_attributes.pre_entry_type == "cohorts"
+            and self.request_attributes.entry_type == "biosamples"):
+            schema, count, docs = await cohorts.get_biosamples_of_cohort(
+                self.request_attributes.entry_id,
+                self.request_attributes.qparams,
+            )
     elif self.request_attributes.entry_type == "individuals":
         schema, count, docs = await individuals.get_the_individuals(
             self.request_attributes.entry_id,
@@ -49,7 +55,13 @@ async def execute_function(self, datasets):
 
 async def execute_collection_function(endpoint_view):
     request_attributes = endpoint_view.request_attributes
-    if request_attributes.entry_type == "cohorts":
+    if (request_attributes.pre_entry_type == "biosamples"
+        and request_attributes.entry_type == "cohorts"):
+        schema, count, docs = await biosamples.get_cohort_of_biosample(
+            request_attributes.entry_id,
+            request_attributes.qparams,
+        )
+    elif request_attributes.entry_type == "cohorts":
         if request_attributes.entry_id:
             schema, count, docs = await cohorts.get_cohort_with_id(
                 request_attributes.entry_id,
