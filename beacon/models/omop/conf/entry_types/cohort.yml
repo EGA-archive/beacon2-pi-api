@@ -52,3 +52,43 @@ cohort:
         table: individuals
         functions:
           function_name_assigned: get_individuals_of_cohort
+    analysis:
+      endpoint_name: cohorts/{id}/analyses
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: analyses
+        functions:
+          function_name_assigned: get_phenotypic_endpoint_of_cohort
+    dataset:
+      endpoint_name: cohorts/{id}/datasets
+      response_type: collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: datasets
+        functions:
+          function_name_assigned: get_cross_collections
+    genomicVariant:
+      endpoint_name: cohorts/{id}/g_variants
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: genomicVariations
+        functions:
+          function_name_assigned: get_variants_of_cohort
+    run:
+      endpoint_name: cohorts/{id}/runs
+      response_type: non_collection
+      endpoint_enabled: True
+      connection:
+        name: mongo
+        database: beacon
+        table: runs
+        functions:
+          function_name_assigned: get_phenotypic_endpoint_of_cohort
