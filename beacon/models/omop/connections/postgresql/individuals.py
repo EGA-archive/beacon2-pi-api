@@ -9,6 +9,8 @@ from beacon.models.omop.connections.postgresql.utilities import RequestParams, D
 import beacon.models.omop.connections.postgresql.mappings as mappings
 from beacon.connections.postgresql_omop.__init__ import client
 from beacon.connections.postgresql_omop import get_table
+from beacon.connections.mongo.client import get_client as get_mongo_client
+from beacon.connections.postgresql_omop.client import get_client as get_postgres_client
 
 LOG = logging.getLogger(__name__)
 
@@ -885,3 +887,57 @@ async def get_cohort_of_individual(entry_id: Optional[str], qparams: RequestPara
     count = len(records)
 
     return DefaultSchemas.COHORTS, count, docs
+
+####
+
+async def get_inividuals_of_analyses(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    analyses = mongo_client["beacon"].analyses
+
+    analysis = analyses.find_one(
+        {"id": entry_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    if analysis is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    individual_id = analysis["individualId"]
+    individual_id = int(individual_id)
+
+    # PostgreSQL
+    docs = await ind_base(individual_id, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_inividuals_of_runs(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    runs = mongo_client["beacon"].runs
+    
+    runs = runs.find_one(
+        {"id": entry_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    if runs is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    individual_id = runs["individualId"]
+    individual_id = int(individual_id)
+
+    # PostgreSQL
+    docs = await ind_base(individual_id, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs

@@ -195,8 +195,8 @@ def load_types_of_results(self, response_type):
     # Get the model configured for the requested endpoint
     entry_type = self.request_attributes.entry_type
     with open("/beacon/conf/endpoints/endpoint_conf.yml", "r") as pfile:
-        endpoints_conf = yaml.safe_load(pfile)
-    endpoint_config = endpoints_conf["endpoints"].get(entry_type)
+        endpoint_conf = yaml.safe_load(pfile)
+    endpoint_config = endpoint_conf["endpoints"].get(entry_type)
     if endpoint_config is None:
         raise ValueError("No endpoint configuration found for '{}'".format(entry_type))
     if not endpoint_config.get("enabled", False):
@@ -653,10 +653,10 @@ def get_modules_confiles():
     return list_of_confiles
     
 def get_endpoint_lookup_override(pre_entry_type, entry_type):
-    with open("/beacon/conf/endpoints/endpoints_conf.yml", "r") as pfile:
-        endpoints_conf = yaml.safe_load(pfile) or {}
+    with open("/beacon/conf/endpoints/endpoint_conf.yml", "r") as pfile:
+        endpoint_conf = yaml.safe_load(pfile) or {}
 
-    endpoint_conf = endpoints_conf.get("endpoints", {}).get(pre_entry_type, {})
+    endpoint_conf = endpoint_conf.get("endpoints", {}).get(pre_entry_type, {})
     lookups = endpoint_conf.get("lookups", {})
 
     for lookup in lookups.values():

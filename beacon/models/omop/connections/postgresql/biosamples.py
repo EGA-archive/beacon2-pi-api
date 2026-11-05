@@ -7,6 +7,8 @@ import beacon.models.omop.connections.postgresql.mappings as mappings
 from beacon.connections.postgresql_omop.__init__ import client
 from beacon.connections.postgresql_omop import get_table
 from beacon.models.omop.connections.postgresql.individuals import ind_base, iso, format_query
+from beacon.connections.mongo.client import get_client as get_mongo_client
+from beacon.connections.postgresql_omop.client import get_client as get_postgres_client
 
 LOG = logging.getLogger(__name__)
 
@@ -313,9 +315,7 @@ async def get_cohort_of_biosample(entry_id: Optional[str], qparams: RequestParam
         for cohort in records:
             cohort_id = cohort["cohort_definition_id"]
             dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
-            stmt = select(cdm_cohort.c.subject_id).where(
-                cdm_cohort.c.cohort_definition_id == cohort_id
-            )
+            stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
             result_individuals = await conn.execute(stmt)
             rows = result_individuals.mappings().all()
             individuals = [row["subject_id"] for row in rows]
@@ -327,3 +327,114 @@ async def get_cohort_of_biosample(entry_id: Optional[str], qparams: RequestParam
     count = len(records)
 
     return DefaultSchemas.COHORTS, count, docs
+
+
+####
+
+async def get_biosamples_of_analyses(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    analyses = mongo_client["beacon"].analyses
+
+    analysis = analyses.find_one(
+        {"id": entry_id},
+        {"biosampleId": 1, "_id": 0}
+    )
+
+    if analysis is None:
+        return DefaultSchemas.BIOSAMPLES, 0, []
+
+    biosample_id = analysis["biosampleId"]
+    biosample_id = int(biosample_id)
+
+    # PostgreSQL
+    postgres_client = get_postgres_client()
+    cdm_specimen = get_table("specimen", schema="cdm")
+
+    async with postgres_client.connect() as conn:
+        records_query = select(
+            cdm_specimen.c.specimen_id,
+            cdm_specimen.c.person_id,
+            cdm_specimen.c.disease_status_concept_id,
+            cdm_specimen.c.anatomic_site_concept_id,
+            cast(cdm_specimen.c.specimen_date, String),
+            cast(cdm_specimen.c.specimen_datetime, String)
+        ).where(
+            cdm_specimen.c.specimen_id == biosample_id
+        )
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+    count = len(records)
+
+    listValues = []
+    for record in records:
+        listValues.append({
+            "specimen_id": record["specimen_id"],
+            "person_id": record["person_id"],
+            "disease_status_concept_id": record["disease_status_concept_id"],
+            "anatomic_site_concept_id": record["anatomic_site_concept_id"],
+            "specimen_date": record["specimen_date"],
+            "specimen_datetime": record["specimen_datetime"]
+        })
+
+    docs = await search_ontologies_bio(listValues)
+    docs = format_query_bio(docs)
+
+    return DefaultSchemas.BIOSAMPLES, count, docs
+
+####
+
+async def get_biosamples_of_runs(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    runs = mongo_client["beacon"].runs
+
+    runs = runs.find_one(
+        {"id": entry_id},
+        {"biosampleId": 1, "_id": 0}
+    )
+
+    if runs is None:
+        return DefaultSchemas.BIOSAMPLES, 0, []
+
+    biosample_id = runs["biosampleId"]
+    biosample_id = int(biosample_id)
+
+    # PostgreSQL
+    postgres_client = get_postgres_client()
+    cdm_specimen = get_table("specimen", schema="cdm")
+
+    async with postgres_client.connect() as conn:
+        records_query = select(
+            cdm_specimen.c.specimen_id,
+            cdm_specimen.c.person_id,
+            cdm_specimen.c.disease_status_concept_id,
+            cdm_specimen.c.anatomic_site_concept_id,
+            cast(cdm_specimen.c.specimen_date, String),
+            cast(cdm_specimen.c.specimen_datetime, String)
+        ).where(
+            cdm_specimen.c.specimen_id == biosample_id
+        )
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+    count = len(records)
+
+    listValues = []
+    for record in records:
+        listValues.append({
+            "specimen_id": record["specimen_id"],
+            "person_id": record["person_id"],
+            "disease_status_concept_id": record["disease_status_concept_id"],
+            "anatomic_site_concept_id": record["anatomic_site_concept_id"],
+            "specimen_date": record["specimen_date"],
+            "specimen_datetime": record["specimen_datetime"]
+        })
+
+    docs = await search_ontologies_bio(listValues)
+    docs = format_query_bio(docs)
+
+    return DefaultSchemas.BIOSAMPLES, count, docs
