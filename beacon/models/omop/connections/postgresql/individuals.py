@@ -890,7 +890,7 @@ async def get_cohort_of_individual(entry_id: Optional[str], qparams: RequestPara
 
 ####
 
-async def get_inividuals_of_analyses(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+async def get_individuals_of_analyses(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
     # Mongo
     mongo_client = get_mongo_client()
     analyses = mongo_client["beacon"].analyses
@@ -917,13 +917,46 @@ async def get_inividuals_of_analyses(entry_id: Optional[str] = None, qparams: Re
 
 ####
 
-async def get_inividuals_of_runs(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+async def get_individuals_of_runs(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
     # Mongo
     mongo_client = get_mongo_client()
     runs = mongo_client["beacon"].runs
     
     runs = runs.find_one(
         {"id": entry_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    if runs is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    individual_id = runs["individualId"]
+    individual_id = int(individual_id)
+
+    # PostgreSQL
+    docs = await ind_base(individual_id, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_individuals_of_dataset(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    datasets = mongo_client["beacon"].datasets
+    runs = mongo_client["beacon"].runs
+    
+    datasets = datasets.find_one(
+        {"id": entry_id},
+        {"id": 1, "_id": 0}
+    )
+    dtst_id = datasets["id"]
+    runs = runs.find_one(
+        {"datasetId": dtst_id},
         {"individualId": 1, "_id": 0}
     )
 

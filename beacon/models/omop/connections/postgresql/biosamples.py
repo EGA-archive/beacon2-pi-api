@@ -438,3 +438,64 @@ async def get_biosamples_of_runs(entry_id: Optional[str] = None, qparams: Reques
     docs = format_query_bio(docs)
 
     return DefaultSchemas.BIOSAMPLES, count, docs
+
+####
+
+async def get_biosamples_of_dataset(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    datasets = mongo_client["beacon"].datasets
+    runs = mongo_client["beacon"].runs
+    
+    datasets = datasets.find_one(
+        {"id": entry_id},
+        {"id": 1, "_id": 0}
+    )
+    dtst_id = datasets["id"]
+    runs = runs.find_one(
+        {"datasetId": dtst_id},
+        {"biosampleId": 1, "_id": 0}
+    )
+
+    if runs is None:
+        return DefaultSchemas.BIOSAMPLES, 0, []
+
+    biosample_id = runs["biosampleId"]
+    biosample_id = int(biosample_id)
+
+    # PostgreSQL
+    postgres_client = get_postgres_client()
+    cdm_specimen = get_table("specimen", schema="cdm")
+
+    async with postgres_client.connect() as conn:
+        records_query = select(
+            cdm_specimen.c.specimen_id,
+            cdm_specimen.c.person_id,
+            cdm_specimen.c.disease_status_concept_id,
+            cdm_specimen.c.anatomic_site_concept_id,
+            cast(cdm_specimen.c.specimen_date, String),
+            cast(cdm_specimen.c.specimen_datetime, String)
+        ).where(
+            cdm_specimen.c.specimen_id == biosample_id
+        )
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+    count = len(records)
+
+    listValues = []
+    for record in records:
+        listValues.append({
+            "specimen_id": record["specimen_id"],
+            "person_id": record["person_id"],
+            "disease_status_concept_id": record["disease_status_concept_id"],
+            "anatomic_site_concept_id": record["anatomic_site_concept_id"],
+            "specimen_date": record["specimen_date"],
+            "specimen_datetime": record["specimen_datetime"]
+        })
+
+    docs = await search_ontologies_bio(listValues)
+    docs = format_query_bio(docs)
+
+    return DefaultSchemas.BIOSAMPLES, count, docs

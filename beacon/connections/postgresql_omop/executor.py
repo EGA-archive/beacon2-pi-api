@@ -44,13 +44,25 @@ async def execute_function(self, datasets):
         )
     elif (self.request_attributes.pre_entry_type == "analyses"
          and self.request_attributes.entry_type == "individuals"):
-         schema, count, docs = await individuals.get_inividuals_of_analyses(
+         schema, count, docs = await individuals.get_individuals_of_analyses(
             self.request_attributes.entry_id,
             self.request_attributes.qparams,
          )
     elif (self.request_attributes.pre_entry_type == "runs"
          and self.request_attributes.entry_type == "individuals"):
-         schema, count, docs = await individuals.get_inividuals_of_runs(
+         schema, count, docs = await individuals.get_individuals_of_runs(
+            self.request_attributes.entry_id,
+            self.request_attributes.qparams,
+        )
+    elif (self.request_attributes.pre_entry_type == "datasets"
+         and self.request_attributes.entry_type == "individuals"):
+         schema, count, docs = await individuals.get_individuals_of_dataset(
+            self.request_attributes.entry_id,
+            self.request_attributes.qparams,
+        )
+    elif (self.request_attributes.pre_entry_type == "datasets"
+         and self.request_attributes.entry_type == "biosamples"):
+         schema, count, docs = await biosamples.get_biosamples_of_dataset(
             self.request_attributes.entry_id,
             self.request_attributes.qparams,
         )
@@ -91,12 +103,18 @@ async def execute_collection_function(endpoint_view):
             request_attributes.entry_id,
             request_attributes.qparams,
         )
+    elif (request_attributes.pre_entry_type == "datasets"
+         and request_attributes.entry_type == "cohorts"):
+         schema, count, docs = await cohorts.get_cohorts_of_dataset(
+            request_attributes.entry_id,
+            request_attributes.qparams,
+        )
     elif (request_attributes.pre_entry_type == "runs"
          and request_attributes.entry_type == "cohorts"):
          schema, count, docs = await cohorts.get_cohort_of_runs(
             request_attributes.entry_id,
             request_attributes.qparams,
-        )
+        )         
     elif request_attributes.entry_type == "cohorts":
         if request_attributes.entry_id:
             schema, count, docs = await cohorts.get_cohort_with_id(
