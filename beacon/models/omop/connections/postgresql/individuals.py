@@ -863,12 +863,11 @@ async def get_cohort_of_individual(entry_id: Optional[str], qparams: RequestPara
     person_id = int(entry_id)
 
     async with client.connect() as conn:
-
         records_query = select(
             cdm_cohort_def.c.cohort_definition_id,
             cdm_cohort_def.c.cohort_definition_name,
             cast(cdm_cohort_def.c.cohort_initiation_date, String)
-        ).where(cdm_cohort_def.c.cohort_definition_id.in_([person_id]))
+        ).where(cdm_cohort_def.c.subject_concept_id.in_([person_id]))
 
         result = await conn.execute(records_query)
         records = result.mappings().all()
@@ -954,22 +953,125 @@ async def get_individuals_of_dataset(entry_id: Optional[str] = None, qparams: Re
         {"id": entry_id},
         {"id": 1, "_id": 0}
     )
+
+    if datasets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+    
     dtst_id = datasets["id"]
-    runs = runs.find_one(
+    runs = runs.find(
         {"datasetId": dtst_id},
         {"individualId": 1, "_id": 0}
     )
+    individual_ids = list({
+        int(run["individualId"])
+        for run in runs
+        if run.get("individualId") is not None
+    })
 
-    if runs is None:
+    if not individual_ids:
         return DefaultSchemas.INDIVIDUALS, 0, []
 
-    individual_id = runs["individualId"]
-    individual_id = int(individual_id)
-
     # PostgreSQL
-    docs = await ind_base(individual_id, qparams=qparams)
+    docs = await ind_base(individual_ids, qparams=qparams)
     counter = len(docs)
 
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_individuals_of_variant(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    genomic_variations = mongo_client["beacon"].genomicVariations
+    targets_collection = mongo_client["beacon"].targets
+    case_level_data = mongo_client["beacon"].caseLevelData
+
+    # Find the genomic variant using its Mongo _id
+    variant = genomic_variations.find_one(
+        {"_id": entry_id},
+        {"identifiers.genomicHGVSId": 1, "datasetId": 1, "_id": 0}
+    )
+
+    if variant is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    hgvs_id = variant["identifiers"]["genomicHGVSId"]
+    dataset_id = variant["datasetId"]
+
+    # Retrieve genotype information
+    case_data = case_level_data.find_one({
+        "datasetId": dataset_id,
+        "id": hgvs_id
+    })
+
+    if case_data is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    # Retrieve the positional relationship with biosamples
+    targets = targets_collection.find_one(
+        {"datasetId": dataset_id},
+        {"biosampleIds": 1, "_id": 0}
+    )
+
+    if targets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    list_of_targets = targets["biosampleIds"]
+
+    # Apply zygosity filters    
+    biosampleIds=[]
+    biosampleIds_restricted=[]
+    filters=qparams.query.filters
+    new_filters=[]
+    if filters != []: # If there are filters, check if there are zygosity filters.
+        for filter in filters:
+            if filter['id']=='GENO:0000458': # If there is any filter of homozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '11':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            elif filter['id']=='GENO:0000136': # If there is any filter of heterozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '10' and value != '01' and value != 'y':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            else: # Otherwise, collect all the ids.
+                new_filters.append(filter)
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id':
+                        biosampleIds.append(list_of_targets[int(key)])
+    else: # Otherwise, collect all the ids.
+        for key, value in case_data.items():
+            if key != 'datasetId' and key != 'id' and key != '_id':
+                biosampleIds.append(list_of_targets[int(key)])
+    # Check if there are any ids that need to be removed because of the zygosity.
+    if biosampleIds_restricted != [] and biosampleIds != []:
+        for biosampleId in biosampleIds:
+            if biosampleId not in biosampleIds_restricted:
+                biosampleIds.remove(biosampleId)
+    elif biosampleIds_restricted != [] and biosampleIds == []:
+        biosampleIds = biosampleIds_restricted
+
+    biosample_ids = list(set(biosampleIds))
+    biosample_ids = [int(biosample_id) for biosample_id in biosample_ids]
+    # PostgreSQL
+    cdm_specimen = get_table("specimen", schema="cdm")
+    async with client.connect() as conn:
+        records_query = select(
+            cdm_specimen.c.person_id
+        ).where(
+            cdm_specimen.c.specimen_id.in_(biosample_ids))
+
+        result = await conn.execute(records_query)
+        individual_ids = result.scalars().all()
+
+    individual_ids = list(set(individual_ids))
+
+    docs = await ind_base(individual_ids, qparams=qparams)
+    counter = len(docs)
     docs = format_query(docs)
     docs = iso(docs)
     

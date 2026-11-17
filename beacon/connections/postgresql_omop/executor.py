@@ -66,6 +66,18 @@ async def execute_function(self, datasets):
             self.request_attributes.entry_id,
             self.request_attributes.qparams,
         )
+    elif (self.request_attributes.pre_entry_type == "g_variants"
+             and self.request_attributes.entry_type == "biosamples"):
+             schema, count, docs = await biosamples.get_biosamples_of_variant(
+                self.request_attributes.entry_id,
+                self.request_attributes.qparams,
+            )
+    elif (self.request_attributes.pre_entry_type == "g_variants"
+         and self.request_attributes.entry_type == "individuals"):
+         schema, count, docs = await individuals.get_individuals_of_variant(
+            self.request_attributes.entry_id,
+            self.request_attributes.qparams,
+        )
     elif self.request_attributes.entry_type == "individuals":
         schema, count, docs = await individuals.get_the_individuals(
             self.request_attributes.entry_id,
@@ -106,6 +118,12 @@ async def execute_collection_function(endpoint_view):
     elif (request_attributes.pre_entry_type == "datasets"
          and request_attributes.entry_type == "cohorts"):
          schema, count, docs = await cohorts.get_cohorts_of_dataset(
+            request_attributes.entry_id,
+            request_attributes.qparams,
+        )
+    elif (request_attributes.pre_entry_type == "g_variants"
+         and request_attributes.entry_type == "cohorts"):
+         schema, count, docs = await cohorts.get_cohorts_of_variant(
             request_attributes.entry_id,
             request_attributes.qparams,
         )

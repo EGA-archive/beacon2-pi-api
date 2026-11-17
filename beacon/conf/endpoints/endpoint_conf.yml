@@ -86,6 +86,37 @@ endpoints:
     enabled: true
     model: ga4gh/beacon_v2_default_model
     connection: mongo
+    lookups:
+      biosample:
+        endpoint_name: g_variants/{id}/biosamples
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: biosamples
+          functions:
+            function_name_assigned: get_biosamples_of_variant
+      cohort:
+        endpoint_name: g_variants/{id}/cohorts
+        response_type: collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: cohorts
+          functions:
+            function_name_assigned: get_cohorts_of_variant
+      individual:
+        endpoint_name: g_variants/{id}/individuals
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: individuals
+          functions:
+            function_name_assigned: get_individuals_of_variant
 
   individuals:
     enabled: true

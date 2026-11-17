@@ -550,11 +550,15 @@ async def get_cohort_of_analyses(entry_id: Optional[str], qparams: RequestParams
     cdm_cohort = get_table("cohort", schema="cdm")
 
     async with client.connect() as conn:
-        records_query = select(
+        records_query = (select(
             cdm_cohort_def.c.cohort_definition_id,
             cdm_cohort_def.c.cohort_definition_name,
-            cast(cdm_cohort_def.c.cohort_initiation_date, String)
-        ).where(cdm_cohort_def.c.cohort_definition_id.in_([individual_id]))
+            cast(cdm_cohort_def.c.cohort_initiation_date, String))
+        .join(
+            cdm_cohort,
+            cdm_cohort_def.c.cohort_definition_id == cdm_cohort.c.cohort_definition_id)
+        .where(cdm_cohort.c.subject_id == individual_id)
+        .distinct())
 
         result = await conn.execute(records_query)
         records = result.mappings().all()
@@ -600,27 +604,31 @@ async def get_cohort_of_runs(entry_id: Optional[str], qparams: RequestParams = R
     cdm_cohort = get_table("cohort", schema="cdm")
 
     async with client.connect() as conn:
-            records_query = select(
-                cdm_cohort_def.c.cohort_definition_id,
-                cdm_cohort_def.c.cohort_definition_name,
-                cast(cdm_cohort_def.c.cohort_initiation_date, String)
-            ).where(cdm_cohort_def.c.cohort_definition_id.in_([individual_id]))
-    
-            result = await conn.execute(records_query)
-            records = result.mappings().all()
-    
-            docs = []
-            for cohort in records:
-                cohort_id = cohort["cohort_definition_id"]
-                dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
-                stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
-                result_individuals = await conn.execute(stmt)
-                rows = result_individuals.mappings().all()
-                individuals = [row["subject_id"] for row in rows]
-                cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
-                cohort_model = await create_cohort_model(cohortBasicInfo)
-                if cohort_model is not None:
-                    docs.append(cohort_model)
+        records_query = (select(
+            cdm_cohort_def.c.cohort_definition_id,
+            cdm_cohort_def.c.cohort_definition_name,
+            cast(cdm_cohort_def.c.cohort_initiation_date, String))
+        .join(
+            cdm_cohort,
+            cdm_cohort_def.c.cohort_definition_id == cdm_cohort.c.cohort_definition_id)
+        .where(cdm_cohort.c.subject_id == individual_id)
+        .distinct())
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+        docs = []
+        for cohort in records:
+            cohort_id = cohort["cohort_definition_id"]
+            dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
+            stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
+            result_individuals = await conn.execute(stmt)
+            rows = result_individuals.mappings().all()
+            individuals = [row["subject_id"] for row in rows]
+            cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
+            cohort_model = await create_cohort_model(cohortBasicInfo)
+            if cohort_model is not None:
+                docs.append(cohort_model)
     
     count = len(records)
 
@@ -638,17 +646,24 @@ async def get_cohorts_of_dataset(entry_id: Optional[str] = None, qparams: Reques
         {"id": entry_id},
         {"id": 1, "_id": 0}
     )
+
+    if datasets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+    
     dtst_id = datasets["id"]
-    runs = runs.find_one(
+    runs = runs.find(
         {"datasetId": dtst_id},
         {"individualId": 1, "_id": 0}
     )
 
-    if runs is None:
-        return DefaultSchemas.INDIVIDUALS, 0, []
+    individual_ids = list({
+        int(run["individualId"])
+        for run in runs
+        if run.get("individualId") is not None
+    })
 
-    individual_id = runs["individualId"]
-    individual_id = int(individual_id)
+    if not individual_ids:
+        return DefaultSchemas.COHORTS, 0, []
 
     # PostgreSQL
     from beacon.models.omop.connections.postgresql.cohorts import create_cohort_model
@@ -656,27 +671,98 @@ async def get_cohorts_of_dataset(entry_id: Optional[str] = None, qparams: Reques
     cdm_cohort = get_table("cohort", schema="cdm")
 
     async with client.connect() as conn:
-            records_query = select(
-                cdm_cohort_def.c.cohort_definition_id,
-                cdm_cohort_def.c.cohort_definition_name,
-                cast(cdm_cohort_def.c.cohort_initiation_date, String)
-            ).where(cdm_cohort_def.c.cohort_definition_id.in_([individual_id]))
+        records_query = (select(
+            cdm_cohort_def.c.cohort_definition_id,
+            cdm_cohort_def.c.cohort_definition_name,
+            cast(cdm_cohort_def.c.cohort_initiation_date, String))
+        .join(
+            cdm_cohort,
+            cdm_cohort_def.c.cohort_definition_id == cdm_cohort.c.cohort_definition_id)
+        .where(cdm_cohort.c.subject_id.in_(individual_ids))
+        .distinct())
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+        docs = []
+        for cohort in records:
+            cohort_id = cohort["cohort_definition_id"]
+            dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
+            stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
+            result_individuals = await conn.execute(stmt)
+            rows = result_individuals.mappings().all()
+            individuals = [row["subject_id"] for row in rows]
+            cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
+            cohort_model = await create_cohort_model(cohortBasicInfo)
+            if cohort_model is not None:
+                docs.append(cohort_model)
     
-            result = await conn.execute(records_query)
-            records = result.mappings().all()
+    count = len(records)
+
+    return DefaultSchemas.COHORTS, count, docs
+
+####
+
+async def get_cohorts_of_variant(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    genomic_variations = mongo_client["beacon"].genomicVariations
+    runs = mongo_client["beacon"].runs
     
-            docs = []
-            for cohort in records:
-                cohort_id = cohort["cohort_definition_id"]
-                dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
-                stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
-                result_individuals = await conn.execute(stmt)
-                rows = result_individuals.mappings().all()
-                individuals = [row["subject_id"] for row in rows]
-                cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
-                cohort_model = await create_cohort_model(cohortBasicInfo)
-                if cohort_model is not None:
-                    docs.append(cohort_model)
+    variant = genomic_variations.find_one(
+        {"_id": entry_id},
+        {"datasetId": 1, "_id": 0}
+    )
+
+    if variant is None:
+        return DefaultSchemas.COHORTS, 0, []
+
+    dtst_id = variant["datasetId"]
+    runs = runs.find(
+        {"datasetId": dtst_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    individual_ids = list({
+        int(run["individualId"])
+        for run in runs
+        if run.get("individualId") is not None
+    })
+
+    if not individual_ids:
+        return DefaultSchemas.COHORTS, 0, []
+
+    # PostgreSQL
+    from beacon.models.omop.connections.postgresql.cohorts import create_cohort_model
+    cdm_cohort_def = get_table("cohort_definition", schema="cdm")
+    cdm_cohort = get_table("cohort", schema="cdm")
+
+    async with client.connect() as conn:
+        records_query = (select(
+            cdm_cohort_def.c.cohort_definition_id,
+            cdm_cohort_def.c.cohort_definition_name,
+            cast(cdm_cohort_def.c.cohort_initiation_date, String))
+        .join(
+            cdm_cohort,
+            cdm_cohort_def.c.cohort_definition_id == cdm_cohort.c.cohort_definition_id)
+        .where(cdm_cohort.c.subject_id.in_(individual_ids))
+        .distinct())
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+        docs = []
+        for cohort in records:
+            cohort_id = cohort["cohort_definition_id"]
+            dict_cohort = {'id': str(cohort_id), 'date': cohort["cohort_initiation_date"], 'name': cohort["cohort_definition_name"]}
+            stmt = select(cdm_cohort.c.subject_id).where(cdm_cohort.c.cohort_definition_id == cohort_id)
+            result_individuals = await conn.execute(stmt)
+            rows = result_individuals.mappings().all()
+            individuals = [row["subject_id"] for row in rows]
+            cohortBasicInfo = {'cohort': dict_cohort, 'individuals': individuals}
+            cohort_model = await create_cohort_model(cohortBasicInfo)
+            if cohort_model is not None:
+                docs.append(cohort_model)
     
     count = len(records)
 

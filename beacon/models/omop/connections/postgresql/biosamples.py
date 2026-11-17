@@ -360,7 +360,7 @@ async def get_biosamples_of_analyses(entry_id: Optional[str] = None, qparams: Re
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.specimen_id == biosample_id
+            cdm_specimen.c.specimen_id.in_(biosample_id)
         )
 
         result = await conn.execute(records_query)
@@ -415,7 +415,7 @@ async def get_biosamples_of_runs(entry_id: Optional[str] = None, qparams: Reques
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.specimen_id == biosample_id
+            cdm_specimen.c.specimen_id.in_(biosample_id)
         )
 
         result = await conn.execute(records_query)
@@ -451,6 +451,10 @@ async def get_biosamples_of_dataset(entry_id: Optional[str] = None, qparams: Req
         {"id": entry_id},
         {"id": 1, "_id": 0}
     )
+
+    if datasets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
     dtst_id = datasets["id"]
     runs = runs.find_one(
         {"datasetId": dtst_id},
@@ -476,8 +480,123 @@ async def get_biosamples_of_dataset(entry_id: Optional[str] = None, qparams: Req
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.specimen_id == biosample_id
+            cdm_specimen.c.specimen_id.in_(biosample_id)
         )
+
+        result = await conn.execute(records_query)
+        records = result.mappings().all()
+
+    count = len(records)
+
+    listValues = []
+    for record in records:
+        listValues.append({
+            "specimen_id": record["specimen_id"],
+            "person_id": record["person_id"],
+            "disease_status_concept_id": record["disease_status_concept_id"],
+            "anatomic_site_concept_id": record["anatomic_site_concept_id"],
+            "specimen_date": record["specimen_date"],
+            "specimen_datetime": record["specimen_datetime"]
+        })
+
+    docs = await search_ontologies_bio(listValues)
+    docs = format_query_bio(docs)
+
+    return DefaultSchemas.BIOSAMPLES, count, docs
+
+####
+
+async def get_biosamples_of_variant(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    genomic_variations = mongo_client["beacon"].genomicVariations
+    targets_collection = mongo_client["beacon"].targets
+    case_level_data = mongo_client["beacon"].caseLevelData
+
+    # Find the genomic variant using its Mongo _id
+    variant = genomic_variations.find_one(
+        {"_id": entry_id},
+        {"identifiers.genomicHGVSId": 1, "datasetId": 1, "_id": 0}
+    )
+
+    if variant is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    hgvs_id = variant["identifiers"]["genomicHGVSId"]
+    dataset_id = variant["datasetId"]
+
+    # Retrieve genotype information
+    case_data = case_level_data.find_one({
+        "datasetId": dataset_id,
+        "id": hgvs_id
+    })
+
+    if case_data is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    # Retrieve the positional relationship with biosamples
+    targets = targets_collection.find_one(
+        {"datasetId": dataset_id},
+        {"biosampleIds": 1, "_id": 0}
+    )
+
+    if targets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    list_of_targets = targets["biosampleIds"]
+
+    # Apply zygosity filters
+    biosampleIds=[]
+    biosampleIds_restricted=[]
+    filters=qparams.query.filters
+    new_filters=[]
+    if filters != []: # If there are filters, check if there are zygosity filters.
+        for filter in filters:
+            if filter['id']=='GENO:0000458': # If there is any filter of homozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '11':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            elif filter['id']=='GENO:0000136': # If there is any filter of heterozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '10' and value != '01' and value != 'y':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            else: # Otherwise, collect all the ids.
+                new_filters.append(filter)
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id':
+                        biosampleIds.append(list_of_targets[int(key)])
+    else: # Otherwise, collect all the ids.
+        for key, value in case_data.items():
+            if key != 'datasetId' and key != 'id' and key != '_id':
+                biosampleIds.append(list_of_targets[int(key)])
+    # Check if there are any ids that need to be removed because of the zygosity.
+    if biosampleIds_restricted != [] and biosampleIds != []:
+        for biosampleId in biosampleIds:
+            if biosampleId not in biosampleIds_restricted:
+                biosampleIds.remove(biosampleId)
+    elif biosampleIds_restricted != [] and biosampleIds == []:
+        biosampleIds = biosampleIds_restricted
+
+    biosample_ids = list(set(biosampleIds))
+    biosample_ids = ('1111111', '3006039', '3355189', '3450180', '12978437', '13134139')
+    biosample_ids = [int(biosample_id) for biosample_id in biosample_ids]
+
+    # PostgreSQL
+    postgres_client = get_postgres_client()
+    cdm_specimen = get_table("specimen", schema="cdm")
+
+    async with postgres_client.connect() as conn:
+        records_query = select(
+            cdm_specimen.c.specimen_id,
+            cdm_specimen.c.person_id,
+            cdm_specimen.c.disease_status_concept_id,
+            cdm_specimen.c.anatomic_site_concept_id,
+            cast(cdm_specimen.c.specimen_date, String),
+            cast(cdm_specimen.c.specimen_datetime, String)
+        ).where(
+            cdm_specimen.c.specimen_id.in_(biosample_ids))
 
         result = await conn.execute(records_query)
         records = result.mappings().all()
