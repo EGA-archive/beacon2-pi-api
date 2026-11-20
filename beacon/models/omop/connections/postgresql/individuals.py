@@ -510,7 +510,7 @@ async def checkFilters(filtersDict, offset, limit, typeQuery):
 
     return listOfList, count_records[0]["count_1"]
 
-async def filters(filtersDict, offset, limit):
+async def filters_ind(filtersDict, offset, limit):
     if type(filtersDict[0]) is dict:         # If filter is from Post
         listFilters, count = await checkFilters(filtersDict, offset, limit, 'POST')
     else:
@@ -593,6 +593,23 @@ def ageOfOnset_func(birth_date, birth_year, event_date, label):
         )
     ).label(label)
 
+async def apply_omop_filters_ind(qparams, entry_id):
+    if qparams.query.pagination.limit == 0:
+        qparams.query.pagination.limit = MAX_LIMIT
+
+    if not qparams.query.pagination.limit:
+        qparams.query.pagination.limit = 10
+
+    if qparams.query.filters:
+        listIds, count_ids = await filters_ind(
+            qparams.query.filters,
+            offset=qparams.query.pagination.skip,
+            limit=None
+        )
+
+        entry_id = list(set(entry_id) & set(listIds))
+
+    return entry_id
 
 ###############################
 
@@ -765,7 +782,7 @@ async def get_the_individuals(entry_id: Optional[str] = None, qparams: RequestPa
     async with client.connect() as conn:
         # Handle filters
         if qparams.query.filters:
-            listIds, count_ids = await filters(qparams.query.filters,
+            listIds, count_ids = await filters_ind(qparams.query.filters,
                                         offset=qparams.query.pagination.skip,
                                         limit=qparams.query.pagination.limit)
             if count_ids == 0:
@@ -820,11 +837,19 @@ def format_query_bio(biosamples):
     return list_format
 
 async def get_biosamples_of_individual(entry_id: Optional[str], qparams: RequestParams = RequestParams()):
+    from beacon.models.omop.connections.postgresql.biosamples import apply_omop_filters_bio
     cdm_specimen = get_table("specimen", schema="cdm")
 
     person_id = int(entry_id)
 
     async with client.connect() as conn:
+        records = select(cdm_specimen.c.specimen_id).where(cdm_specimen.c.person_id == person_id)
+        result = await conn.execute(records)
+        records = result.mappings().all()
+        specimen_ids = [row["specimen_id"] for row in records]
+        
+        entry_id = await apply_omop_filters_bio(qparams, specimen_ids)
+
         records = select(
             cdm_specimen.c.specimen_id,
             cdm_specimen.c.person_id,
@@ -833,7 +858,7 @@ async def get_biosamples_of_individual(entry_id: Optional[str], qparams: Request
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.person_id == person_id)
+            cdm_specimen.c.specimen_id.in_(entry_id))
 
         result = await conn.execute(records)
         records = result.mappings().all()
@@ -971,8 +996,10 @@ async def get_individuals_of_dataset(entry_id: Optional[str] = None, qparams: Re
     if not individual_ids:
         return DefaultSchemas.INDIVIDUALS, 0, []
 
+    entry_ids = await apply_omop_filters_ind(qparams, individual_ids)
+
     # PostgreSQL
-    docs = await ind_base(individual_ids, qparams=qparams)
+    docs = await ind_base(entry_ids, qparams=qparams)
     counter = len(docs)
 
     docs = format_query(docs)
@@ -1057,20 +1084,20 @@ async def get_individuals_of_variant(entry_id: Optional[str] = None, qparams: Re
 
     biosample_ids = list(set(biosampleIds))
     biosample_ids = [int(biosample_id) for biosample_id in biosample_ids]
+
     # PostgreSQL
+    postgres_client = get_postgres_client()
     cdm_specimen = get_table("specimen", schema="cdm")
-    async with client.connect() as conn:
-        records_query = select(
-            cdm_specimen.c.person_id
-        ).where(
-            cdm_specimen.c.specimen_id.in_(biosample_ids))
+    async with postgres_client.connect() as conn:
+        records_query = select(cdm_specimen.c.person_id).where(cdm_specimen.c.specimen_id.in_(biosample_ids))
 
         result = await conn.execute(records_query)
         individual_ids = result.scalars().all()
 
     individual_ids = list(set(individual_ids))
+    entry_ids = await apply_omop_filters_ind(qparams, individual_ids)
 
-    docs = await ind_base(individual_ids, qparams=qparams)
+    docs = await ind_base(entry_ids, qparams=qparams)
     counter = len(docs)
     docs = format_query(docs)
     docs = iso(docs)

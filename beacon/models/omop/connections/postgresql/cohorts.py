@@ -7,8 +7,8 @@ from sqlalchemy import select, func, distinct, cast, String, Integer, desc
 from beacon.models.omop.connections.postgresql.utilities import RequestParams, DefaultSchemas
 from beacon.connections.postgresql_omop.__init__ import client
 from beacon.connections.postgresql_omop import get_table
-from beacon.models.omop.connections.postgresql.individuals import ind_base, get_the_individuals, format_query, iso
-from beacon.models.omop.connections.postgresql.biosamples import get_biosamples, search_ontologies_bio, format_query_bio
+from beacon.models.omop.connections.postgresql.individuals import ind_base, get_the_individuals, format_query, iso, apply_omop_filters_ind
+from beacon.models.omop.connections.postgresql.biosamples import get_biosamples, search_ontologies_bio, format_query_bio, apply_omop_filters_bio
 from beacon.connections.postgresql_omop.conf import database_driver
 from beacon.connections.mongo.client import get_client as get_mongo_client
 
@@ -435,7 +435,7 @@ async def get_cohort_with_id(entry_id: Optional[str], qparams: RequestParams=Non
 
 ####
 
-async def get_cohort_individuals(cohort_id, offset=0, limit=10):
+async def get_cohort_individuals(cohort_id, qparams: RequestParams):
     cdm_cohort = get_table("cohort", schema="cdm")
     async with client.connect() as conn:
         list_ids = select(
@@ -447,19 +447,13 @@ async def get_cohort_individuals(cohort_id, offset=0, limit=10):
         list_ids = list_ids.mappings().all()
         
     list_ids = [row.person_id for row in list_ids]
-    ids = await ind_base(list_ids)
+    entry_ids = await apply_omop_filters_ind(qparams, list_ids)
+    ids = await ind_base(entry_ids, qparams=qparams)
+    counter = len(ids)
     docs = format_query(ids)
-    docs = iso(docs)
-    
-    async with client.connect() as conn:
-        count_ids = select(func.count("*")).select_from(cdm_cohort
-        ).where(
-            cdm_cohort.c.cohort_definition_id == cohort_id)
-
-        count_ids = await conn.execute(count_ids)
-        count_ids = count_ids.scalar_one() 
+    docs = iso(docs) 
         
-    return DefaultSchemas.INDIVIDUALS, count_ids, docs
+    return DefaultSchemas.INDIVIDUALS, counter, docs
 
 
 async def get_individuals_of_cohort(cohort_id: Optional[str], qparams: RequestParams):
@@ -469,9 +463,7 @@ async def get_individuals_of_cohort(cohort_id: Optional[str], qparams: RequestPa
         ind = await get_the_individuals(qparams=qparams)
         return ind
     else:
-        coh_ind = await get_cohort_individuals(cohort_id, 
-                                  offset=qparams.query.pagination.skip,
-                                  limit=qparams.query.pagination.limit)
+        coh_ind = await get_cohort_individuals(cohort_id, qparams=qparams)
         return coh_ind
 
 ####
@@ -495,6 +487,7 @@ async def get_biosamples_of_cohort(cohort_id: Optional[str], qparams: RequestPar
             list_ids = list_ids.mappings().all()   
         
         list_ids = [row.person_id for row in list_ids]
+        entry_ids = await apply_omop_filters_bio(qparams, list_ids)
     
         async with client.connect() as conn:
             records = select(
@@ -505,7 +498,7 @@ async def get_biosamples_of_cohort(cohort_id: Optional[str], qparams: RequestPar
                 cast(cdm_specimen.c.specimen_date, String),
                 cast(cdm_specimen.c.specimen_datetime, String)
             ).where(
-                cdm_specimen.c.person_id.in_(list_ids))
+                cdm_specimen.c.person_id.in_(entry_ids))
     
             result = await conn.execute(records)
             records = result.mappings().all()

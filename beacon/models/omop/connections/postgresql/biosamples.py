@@ -92,6 +92,7 @@ async def checkFilters(filtersDict, offset, limit, typeQuery):
         operator = None
         value = None
         includeDescendantTerms = True
+        typeFilter = 'Ontology'
         # Check query
         # Parse query depend on POST/GET query
         if typeQuery == 'POST':
@@ -99,42 +100,58 @@ async def checkFilters(filtersDict, offset, limit, typeQuery):
                 if filt['includeDescendantTerms'] == False:
                     includeDescendantTerms = False
             if 'operator' in filt:
+                typeFilter = 'Alphanumeric'
                 operator = filt['operator']
                 value = filt['value']
                 includeDescendantTerms = False
             if 'id' in filt:
                 filterId = filt['id']
-                #print(filterId)
             else:
                 return [], 0
         else: # If GET
             filterId = filt
-        vocabulary_id, concept_code = filterId.split(':')
-        records = select(
-            vocab_conc.c.concept_id, vocab_conc.c.domain_id
-        ).where(
-            (vocab_conc.c.vocabulary_id == bindparam("vocabulary_id")) & (vocab_conc.c.concept_code == bindparam("concept_code"))
-        ) 
-        async with client.connect() as conn:
-            records = await conn.execute(records, {"vocabulary_id": vocabulary_id, "concept_code": concept_code})
-            records = records.mappings().all()
-        # Check if records is empty
-        res = peek(records)
-        if res is None:
-            return [], 0
-        _, records = res
-        for record in records:
-            original_concept_id = record["concept_id"]
-            domain_id = record["domain_id"]
-            listConcept_id.add(original_concept_id)
-            # Look in which domains the concept_id belongs
-            tableMap=map_domains(domain_id)
-            if includeDescendantTerms:
-                # Import descendants of the concept_id
-                concept_ids= await search_descendants(original_concept_id)
-                # Concept_id and descendants in same set()
-                listConcept_id = listConcept_id.union(concept_ids)
-        dictTableMap.append([tableMap, listConcept_id, operator, value])
+        if typeFilter == "Ontology" or typeFilter == "Alphanumeric":
+            if "OMOP" in filterId:
+                vocabulary_id, concept_code = filterId.split(':')
+                concept_id = int(concept_code)
+                records = select(
+                    vocab_conc.c.concept_id, vocab_conc.c.domain_id
+                ).where(
+                    (vocab_conc.c.concept_id == concept_id)
+                ) 
+                async with client.connect() as conn:
+                    result = await conn.execute(records, {"vocabulary_id": vocabulary_id, "concept_code": concept_code})
+                    rows = result.mappings().all()
+            else:
+                vocabulary_id, concept_code = filterId.split(':')
+                clean_concept = vocab_conc.c.concept_code
+                clean_vocab = vocab_conc.c.vocabulary_id
+                records = select(
+                    vocab_conc.c.concept_id, vocab_conc.c.domain_id
+                ).where(
+                    (clean_vocab == vocabulary_id) & (clean_concept == concept_code)
+                )
+                async with client.connect() as conn:
+                    records = await conn.execute(records, {"vocabulary_id": vocabulary_id, "concept_code": concept_code})
+                    records = records.mappings().all() 
+            # Check if records is empty
+            res = peek(records)      
+            if res is None:
+                return [], 0
+            __, records = res
+            for record in records:
+                original_concept_id = record["concept_id"]
+                domain_id = record["domain_id"]
+                listConcept_id.add(original_concept_id)
+                # Look in which domains the concept_id belongs
+                tableMap=map_domains(domain_id)
+                if includeDescendantTerms:
+                    # Import descendants of the concept_id
+                    concept_ids= await search_descendants(original_concept_id)
+                    # Concept_id and descendants in same set()
+                    listConcept_id = listConcept_id.union(concept_ids)
+            dictTableMap.append([tableMap, listConcept_id, operator, value])
+
     base_filter = create_dynamic_filter(dictTableMap)
     query_count = super_query_count(base_filter)
     count_records = await basic_query(query_count)
@@ -144,7 +161,7 @@ async def checkFilters(filtersDict, offset, limit, typeQuery):
 
     return listOfList, count_records[0]["count_1"]
 
-async def filters(filtersDict, offset, limit):
+async def filters_bio(filtersDict, offset, limit):
     if type(filtersDict[0]) is dict:         # If filter is from Post
         listFilters, count = await checkFilters(filtersDict, offset, limit, 'POST')
     else:
@@ -176,6 +193,24 @@ def format_query_bio(biosamples):
         
     return list_format
 
+async def apply_omop_filters_bio(qparams, entry_id):
+    if qparams.query.pagination.limit == 0:
+        qparams.query.pagination.limit = MAX_LIMIT
+
+    if not qparams.query.pagination.limit:
+        qparams.query.pagination.limit = 10
+
+    if qparams.query.filters:
+        listIds, count_ids = await filters_bio(
+            qparams.query.filters,
+            offset=qparams.query.pagination.skip,
+            limit=None
+        )
+
+        entry_id = list(set(entry_id) & set(listIds))
+
+    return entry_id
+
 ###
 
 async def get_biosamples(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
@@ -195,7 +230,7 @@ async def get_biosamples(entry_id: Optional[str] = None, qparams: RequestParams 
         qparams.query.pagination.limit = 10
     async with client.connect() as conn:
         if qparams.query.filters:
-            listIds, count_ids = await filters(qparams.query.filters,
+            listIds, count_ids = await filters_bio(qparams.query.filters,
                             offset=qparams.query.pagination.skip,
                             limit=qparams.query.pagination.limit)
             if count_ids == 0:
@@ -240,28 +275,6 @@ async def get_biosamples(entry_id: Optional[str] = None, qparams: RequestParams 
     docs = format_query_bio(docs)
 
     return DefaultSchemas.BIOSAMPLES, counter, docs
-
-async def get_filtering_terms_of_biosample(entry_id: Optional[str], qparams: RequestParams):
-    vocab_conc = get_table("concept", schema="vocabularies")
-    cdm_specimen = get_table("specimen", schema="cdm")
-    
-    bio_filters = select(
-        distinct(func.concat(vocab_conc.c.vocabulary_id,':',vocab_conc.c.concept_code)),
-        vocab_conc.c.concept_name
-    ).select_from(
-        vocab_conc.join(
-            cdm_specimen,
-            (cdm_specimen.c.disease_status_concept_id == vocab_conc.c.concept_id) |
-            (cdm_specimen.c.anatomic_site_concept_id == vocab_conc.c.concept_id)))
-    
-    async with client.connect() as conn:
-        bio_filters = await conn.execute(bio_filters, {"entry_id": entry_id})
-
-    l_bioFilters = []
-    for filters in bio_filters:
-        dict_filter = {"id":filters[0],"label":filters[1],"scopes":["biosample"],"type":"ontology"}
-        l_bioFilters.append(dict_filter)
-    return DefaultSchemas.FILTERINGTERMS, len(l_bioFilters), l_bioFilters
 
 ####
 
@@ -467,6 +480,8 @@ async def get_biosamples_of_dataset(entry_id: Optional[str] = None, qparams: Req
     biosample_id = runs["biosampleId"]
     biosample_id = int(biosample_id)
 
+    entry_ids = await apply_omop_filters_bio(qparams, biosample_id)
+
     # PostgreSQL
     postgres_client = get_postgres_client()
     cdm_specimen = get_table("specimen", schema="cdm")
@@ -480,7 +495,7 @@ async def get_biosamples_of_dataset(entry_id: Optional[str] = None, qparams: Req
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.specimen_id.in_(biosample_id)
+            cdm_specimen.c.specimen_id.in_(entry_ids)
         )
 
         result = await conn.execute(records_query)
@@ -580,7 +595,6 @@ async def get_biosamples_of_variant(entry_id: Optional[str] = None, qparams: Req
         biosampleIds = biosampleIds_restricted
 
     biosample_ids = list(set(biosampleIds))
-    biosample_ids = ('1111111', '3006039', '3355189', '3450180', '12978437', '13134139')
     biosample_ids = [int(biosample_id) for biosample_id in biosample_ids]
 
     # PostgreSQL
@@ -588,6 +602,8 @@ async def get_biosamples_of_variant(entry_id: Optional[str] = None, qparams: Req
     cdm_specimen = get_table("specimen", schema="cdm")
 
     async with postgres_client.connect() as conn:
+        entry_ids = await apply_omop_filters_bio(qparams, biosample_ids)
+
         records_query = select(
             cdm_specimen.c.specimen_id,
             cdm_specimen.c.person_id,
@@ -596,7 +612,7 @@ async def get_biosamples_of_variant(entry_id: Optional[str] = None, qparams: Req
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.specimen_id.in_(biosample_ids))
+            cdm_specimen.c.specimen_id.in_(entry_ids))
 
         result = await conn.execute(records_query)
         records = result.mappings().all()
