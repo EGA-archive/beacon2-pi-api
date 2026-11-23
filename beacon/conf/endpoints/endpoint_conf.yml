@@ -1,0 +1,160 @@
+endpoints:
+
+  analyses:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+    lookups:
+      biosample:
+        endpoint_name: analyses/{id}/biosamples
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: biosamples
+          functions:
+            function_name_assigned: get_biosamples_of_analyses
+      cohort:
+        endpoint_name: analyses/{id}/cohorts
+        response_type: collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: cohorts
+          functions:
+            function_name_assigned: get_cohort_of_analyses
+      individual:
+        endpoint_name: analyses/{id}/individuals
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: individuals
+          functions:
+            function_name_assigned: get_individuals_of_analyses
+
+  biosamples:
+    enabled: true
+    model: omop
+    connection: postgresql_omop
+
+  cohorts:
+    enabled: true
+    model: omop
+    connection: postgresql_omop
+
+  datasets:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+    lookups:
+      biosample:
+        endpoint_name: datasets/{id}/biosamples
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: biosamples
+          functions:
+            function_name_assigned: get_biosamples_of_dataset
+      cohort:
+        endpoint_name: datasets/{id}/cohorts
+        response_type: collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: datasets
+          functions:
+            function_name_assigned: get_cohorts_of_dataset
+      individual:
+        endpoint_name: datasets/{id}/individuals
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: individuals
+          functions:
+            function_name_assigned: get_individuals_of_dataset
+
+  g_variants:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+    lookups:
+      biosample:
+        endpoint_name: g_variants/{id}/biosamples
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: biosamples
+          functions:
+            function_name_assigned: get_biosamples_of_variant
+      cohort:
+        endpoint_name: g_variants/{id}/cohorts
+        response_type: collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: cohorts
+          functions:
+            function_name_assigned: get_cohorts_of_variant
+      individual:
+        endpoint_name: g_variants/{id}/individuals
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: individuals
+          functions:
+            function_name_assigned: get_individuals_of_variant
+
+  individuals:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: postgresql_omop
+  
+  runs:
+    enabled: true
+    model: ga4gh/beacon_v2_default_model
+    connection: mongo
+    lookups:
+      biosample:
+        endpoint_name: runs/{id}/biosamples
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: biosamples
+          functions:
+            function_name_assigned: get_biosamples_of_runs
+      cohort:
+        endpoint_name: runs/{id}/cohorts
+        response_type: collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: cohorts
+          functions:
+            function_name_assigned: get_cohort_of_runs            
+      individual:
+        endpoint_name: runs/{id}/individuals
+        response_type: non_collection
+        endpoint_enabled: True
+        connection:
+          name: postgresql_omop
+          database: beacon
+          table: individuals
+          functions:
+            function_name_assigned: get_individuals_of_runs

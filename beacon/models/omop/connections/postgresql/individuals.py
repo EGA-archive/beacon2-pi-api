@@ -9,6 +9,8 @@ from beacon.models.omop.connections.postgresql.utilities import RequestParams, D
 import beacon.models.omop.connections.postgresql.mappings as mappings
 from beacon.connections.postgresql_omop.__init__ import client
 from beacon.connections.postgresql_omop import get_table
+from beacon.connections.mongo.client import get_client as get_mongo_client
+from beacon.connections.postgresql_omop.client import get_client as get_postgres_client
 
 LOG = logging.getLogger(__name__)
 
@@ -508,7 +510,7 @@ async def checkFilters(filtersDict, offset, limit, typeQuery):
 
     return listOfList, count_records[0]["count_1"]
 
-async def filters(filtersDict, offset, limit):
+async def filters_ind(filtersDict, offset, limit):
     if type(filtersDict[0]) is dict:         # If filter is from Post
         listFilters, count = await checkFilters(filtersDict, offset, limit, 'POST')
     else:
@@ -591,6 +593,23 @@ def ageOfOnset_func(birth_date, birth_year, event_date, label):
         )
     ).label(label)
 
+async def apply_omop_filters_ind(qparams, entry_id):
+    if qparams.query.pagination.limit == 0:
+        qparams.query.pagination.limit = MAX_LIMIT
+
+    if not qparams.query.pagination.limit:
+        qparams.query.pagination.limit = 10
+
+    if qparams.query.filters:
+        listIds, count_ids = await filters_ind(
+            qparams.query.filters,
+            offset=qparams.query.pagination.skip,
+            limit=None
+        )
+
+        entry_id = list(set(entry_id) & set(listIds))
+
+    return entry_id
 
 ###############################
 
@@ -763,7 +782,7 @@ async def get_the_individuals(entry_id: Optional[str] = None, qparams: RequestPa
     async with client.connect() as conn:
         # Handle filters
         if qparams.query.filters:
-            listIds, count_ids = await filters(qparams.query.filters,
+            listIds, count_ids = await filters_ind(qparams.query.filters,
                                         offset=qparams.query.pagination.skip,
                                         limit=qparams.query.pagination.limit)
             if count_ids == 0:
@@ -818,11 +837,19 @@ def format_query_bio(biosamples):
     return list_format
 
 async def get_biosamples_of_individual(entry_id: Optional[str], qparams: RequestParams = RequestParams()):
+    from beacon.models.omop.connections.postgresql.biosamples import apply_omop_filters_bio
     cdm_specimen = get_table("specimen", schema="cdm")
 
     person_id = int(entry_id)
 
     async with client.connect() as conn:
+        records = select(cdm_specimen.c.specimen_id).where(cdm_specimen.c.person_id == person_id)
+        result = await conn.execute(records)
+        records = result.mappings().all()
+        specimen_ids = [row["specimen_id"] for row in records]
+        
+        entry_id = await apply_omop_filters_bio(qparams, specimen_ids)
+
         records = select(
             cdm_specimen.c.specimen_id,
             cdm_specimen.c.person_id,
@@ -831,7 +858,7 @@ async def get_biosamples_of_individual(entry_id: Optional[str], qparams: Request
             cast(cdm_specimen.c.specimen_date, String),
             cast(cdm_specimen.c.specimen_datetime, String)
         ).where(
-            cdm_specimen.c.person_id == person_id)
+            cdm_specimen.c.specimen_id.in_(entry_id))
 
         result = await conn.execute(records)
         records = result.mappings().all()
@@ -861,12 +888,11 @@ async def get_cohort_of_individual(entry_id: Optional[str], qparams: RequestPara
     person_id = int(entry_id)
 
     async with client.connect() as conn:
-
         records_query = select(
             cdm_cohort_def.c.cohort_definition_id,
             cdm_cohort_def.c.cohort_definition_name,
             cast(cdm_cohort_def.c.cohort_initiation_date, String)
-        ).where(cdm_cohort_def.c.cohort_definition_id.in_([person_id]))
+        ).where(cdm_cohort_def.c.subject_concept_id.in_([person_id]))
 
         result = await conn.execute(records_query)
         records = result.mappings().all()
@@ -885,3 +911,195 @@ async def get_cohort_of_individual(entry_id: Optional[str], qparams: RequestPara
     count = len(records)
 
     return DefaultSchemas.COHORTS, count, docs
+
+####
+
+async def get_individuals_of_analyses(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    analyses = mongo_client["beacon"].analyses
+
+    analysis = analyses.find_one(
+        {"id": entry_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    if analysis is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    individual_id = analysis["individualId"]
+    individual_id = int(individual_id)
+
+    # PostgreSQL
+    docs = await ind_base(individual_id, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_individuals_of_runs(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    runs = mongo_client["beacon"].runs
+    
+    runs = runs.find_one(
+        {"id": entry_id},
+        {"individualId": 1, "_id": 0}
+    )
+
+    if runs is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    individual_id = runs["individualId"]
+    individual_id = int(individual_id)
+
+    # PostgreSQL
+    docs = await ind_base(individual_id, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_individuals_of_dataset(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    datasets = mongo_client["beacon"].datasets
+    runs = mongo_client["beacon"].runs
+    
+    datasets = datasets.find_one(
+        {"id": entry_id},
+        {"id": 1, "_id": 0}
+    )
+
+    if datasets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+    
+    dtst_id = datasets["id"]
+    runs = runs.find(
+        {"datasetId": dtst_id},
+        {"individualId": 1, "_id": 0}
+    )
+    individual_ids = list({
+        int(run["individualId"])
+        for run in runs
+        if run.get("individualId") is not None
+    })
+
+    if not individual_ids:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    entry_ids = await apply_omop_filters_ind(qparams, individual_ids)
+
+    # PostgreSQL
+    docs = await ind_base(entry_ids, qparams=qparams)
+    counter = len(docs)
+
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
+
+####
+
+async def get_individuals_of_variant(entry_id: Optional[str] = None, qparams: RequestParams = RequestParams()):
+    # Mongo
+    mongo_client = get_mongo_client()
+    genomic_variations = mongo_client["beacon"].genomicVariations
+    targets_collection = mongo_client["beacon"].targets
+    case_level_data = mongo_client["beacon"].caseLevelData
+
+    # Find the genomic variant using its Mongo _id
+    variant = genomic_variations.find_one(
+        {"_id": entry_id},
+        {"identifiers.genomicHGVSId": 1, "datasetId": 1, "_id": 0}
+    )
+
+    if variant is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    hgvs_id = variant["identifiers"]["genomicHGVSId"]
+    dataset_id = variant["datasetId"]
+
+    # Retrieve genotype information
+    case_data = case_level_data.find_one({
+        "datasetId": dataset_id,
+        "id": hgvs_id
+    })
+
+    if case_data is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    # Retrieve the positional relationship with biosamples
+    targets = targets_collection.find_one(
+        {"datasetId": dataset_id},
+        {"biosampleIds": 1, "_id": 0}
+    )
+
+    if targets is None:
+        return DefaultSchemas.INDIVIDUALS, 0, []
+
+    list_of_targets = targets["biosampleIds"]
+
+    # Apply zygosity filters    
+    biosampleIds=[]
+    biosampleIds_restricted=[]
+    filters=qparams.query.filters
+    new_filters=[]
+    if filters != []: # If there are filters, check if there are zygosity filters.
+        for filter in filters:
+            if filter['id']=='GENO:0000458': # If there is any filter of homozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '11':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            elif filter['id']=='GENO:0000136': # If there is any filter of heterozygosity, collect only those ids.
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id' and value != '10' and value != '01' and value != 'y':
+                        biosampleIds_restricted.append(list_of_targets[int(key)])
+                filters.remove(filter)
+            else: # Otherwise, collect all the ids.
+                new_filters.append(filter)
+                for key, value in case_data.items():
+                    if key != 'datasetId' and key != 'id' and key != '_id':
+                        biosampleIds.append(list_of_targets[int(key)])
+    else: # Otherwise, collect all the ids.
+        for key, value in case_data.items():
+            if key != 'datasetId' and key != 'id' and key != '_id':
+                biosampleIds.append(list_of_targets[int(key)])
+    # Check if there are any ids that need to be removed because of the zygosity.
+    if biosampleIds_restricted != [] and biosampleIds != []:
+        for biosampleId in biosampleIds:
+            if biosampleId not in biosampleIds_restricted:
+                biosampleIds.remove(biosampleId)
+    elif biosampleIds_restricted != [] and biosampleIds == []:
+        biosampleIds = biosampleIds_restricted
+
+    biosample_ids = list(set(biosampleIds))
+    biosample_ids = [int(biosample_id) for biosample_id in biosample_ids]
+
+    # PostgreSQL
+    postgres_client = get_postgres_client()
+    cdm_specimen = get_table("specimen", schema="cdm")
+    async with postgres_client.connect() as conn:
+        records_query = select(cdm_specimen.c.person_id).where(cdm_specimen.c.specimen_id.in_(biosample_ids))
+
+        result = await conn.execute(records_query)
+        individual_ids = result.scalars().all()
+
+    individual_ids = list(set(individual_ids))
+    entry_ids = await apply_omop_filters_ind(qparams, individual_ids)
+
+    docs = await ind_base(entry_ids, qparams=qparams)
+    counter = len(docs)
+    docs = format_query(docs)
+    docs = iso(docs)
+    
+    return DefaultSchemas.INDIVIDUALS, counter, docs
