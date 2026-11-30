@@ -295,6 +295,9 @@ class AuditContext:
             for key, value in query_parameters.items()
         }
 
+        # Get the path parameters, the id of the values inside the endpoint
+        path_parameters = dict(request.match_info)
+
         # Mask the headers values as well in case they are sensitive.
         headers = {
             key: self.sanitize_query_value(key, value) if key.lower() in self.SENSITIVE_HEADERS else value
@@ -321,6 +324,7 @@ class AuditContext:
             method=request.method,
             path=request.path_qs, # TODO: Check that parameters are not stored here.
             query_parameters=query_parameters,
+            path_parameters=path_parameters,
             headers=headers,
             http_version=(
                 f"{request.version.major}."
