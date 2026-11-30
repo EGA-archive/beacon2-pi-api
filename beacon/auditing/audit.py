@@ -15,12 +15,8 @@ from beacon.auditing.actions import SemanticActionResolver
 from beacon.auditing.models import Action, Target, Outcome
 
 def audit_trace(func):
-
-    @log_with_args(config.level)#TODO: Log has to be on the func straight away.
     @wraps(func)
     async def wrapper_to_HTTP_get_and_post_handler(self, *args, **kwargs):
-        # TODO: Check what happens with vars if not initialized with a context.
-        # Create the audit context using the current request handler.
         # TODO: Change names of the funcs like handler
         audit = await AuditContext.from_handler(
             self,
@@ -120,13 +116,34 @@ def audit_trace(func):
             raise
 
         finally:
+            try:
 
-            # Capture any request attributes populated before
-            # the request completed or failed.
-            audit.enrich_from_handler(
-                self,
-                config
-            )
+                # Capture any request attributes populated before
+                # the request completed or failed.
+                audit.enrich_from_handler(
+                    self,
+                    config
+                )
+
+            except Exception as exc:
+
+                # Capture the exception in the audit context.
+                audit.set_error(
+                    error_type=type(exc).__name__,
+                    message=str(exc),
+                    stage="execution"
+                )
+
+                # Mark the HTTP request execution event as failed.
+                audit.complete_execution_event(
+                    event_id,
+                    status="failed",
+                    error_type=type(exc).__name__
+                )
+
+                status = "failed"
+
+                raise
 
             try:
 

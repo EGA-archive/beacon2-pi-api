@@ -11,6 +11,8 @@ from beacon.exceptions.exceptions import InvalidData
 from beacon.utils.modules import load_framework_module
 from beacon.auditing.audit import audit_trace
 from beacon.auditing.decorators.audit_event import audit_event
+from beacon.conf.conf_override import config
+from beacon.logs.logs import log_with_args
 
 class EndpointView(web.View, CorsViewMixin):    
     def __init__(self, request: Request):
@@ -31,10 +33,12 @@ class EndpointView(web.View, CorsViewMixin):
         self._id = generate_txid(self)
         self.audit = request.get("audit")
 
+    @log_with_args(config.level)
     @audit_trace
     async def get(self):
         return await self.handle_request()
 
+    @log_with_args(config.level)
     @audit_trace
     async def post(self):
         return await self.handle_request()

@@ -18,6 +18,14 @@ import os
 import platform
 from beacon.auditing.decorators.audit_event import audit_event
 from beacon.auditing.context_vars import current_audit, current_handler
+from beacon.auditing.actions import SemanticActionResolver
+
+from beacon.auditing.models import (
+    Action,
+    Category,
+    Outcome,
+    Target,
+)
 
 class AuditContext:
 
@@ -196,6 +204,29 @@ class AuditContext:
 
         return audit
 
+    def enrich_semantic_action(
+        self,
+        name: str,
+        target: Target | None = None,
+        outcome: Outcome | None = None
+    ):
+        """
+        Enrich an existing semantic action with its final target
+        and outcome.
+        """
+
+        for action in self.data.semantic_actions:
+
+            if action.name == name:
+
+                if target is not None:
+                    action.target = target
+
+                if outcome is not None:
+                    action.outcome = outcome
+
+                return
+            
     def enrich_from_handler(self, handler, config):
         """
         After deconstruct_request happens, which comes after the creation of the context class, enrich the context class with the request_attributes and configuration from request parsing.
@@ -338,7 +369,7 @@ class AuditContext:
             "test_mode": request_attributes.qparams.query.testMode,
             "entry_type": request_attributes.entry_type,
             "requested_schema": request_attributes.qparams.meta.requestedSchemas,
-            "returned_schema": request_attributes.returned_schema, # TODO: Check what happens with returned_schema in case of an error
+            "returned_schema": request_attributes.returned_schema if isinstance(request_attributes.returned_schema, list) else [request_attributes.returned_schema], # TODO: Check what happens with returned_schema in case of an error
             "response_type": request_attributes.response_type,
             "pre_entry_type": getattr(
                 request_attributes,
@@ -504,7 +535,6 @@ class AuditContext:
         """
         Method to state that an event has finished
         """
-        print('startingggg', flush=True)
         # Collect the current list of events from execution
         events = list(self.data.execution.events)
 
@@ -515,7 +545,7 @@ class AuditContext:
 
         # Grab the sequence event from execution in auditing context
         event = events[sequence]
-        print('the event is {}'.format(event), flush=True)
+
         if event.sequence != sequence:
             print(
                 f"Sequence mismatch: requested={sequence}, "
@@ -647,25 +677,36 @@ class AuditContext:
 
     @audit_event('http_response')
     def capture_response(self, response):
-        # Get the response the API returned to the client
+
         body = response.body
 
         response_data = {}
 
-        # Serialize the response into json
         if body and response.content_type == "application/json":
-
             try:
                 response_data = json.loads(body)
-
             except (json.JSONDecodeError, UnicodeDecodeError):
                 response_data = {}
 
-        # In case the response had resultSets, capture the effective granularity returned
+        # Capture effective granularity.
         if response_data.get("response", {}).get("resultSets"):
+            self.capture_effective_granularity(response_data)
 
-            self.capture_effective_granularity(
-                response_data
+        # Extract identifiers from the response.
+        identifiers = self.extract_response_identifiers(response_data)
+
+        if identifiers:
+            self.enrich_semantic_action(
+                name="individual.query",
+                target=Target(
+                    type="individual",
+                    identifiers=identifiers or None
+                ),
+                outcome=(
+                    Outcome.success
+                    if response.status < 400
+                    else Outcome.failure
+                )
             )
 
         meta = response_data.get("meta", {})
@@ -673,7 +714,6 @@ class AuditContext:
 
         response_type = None
 
-        # Set the response type depending on if response was splitted per dataset or not
         if "resultSets" in response_data:
             response_type = "resultSet"
 
@@ -685,7 +725,6 @@ class AuditContext:
 
         returned_schemas = meta.get("returnedSchemas", [])
 
-        # Insert response to the auditing context
         self.update_response(
             status_code=response.status,
             response_type=response_type,
@@ -693,11 +732,7 @@ class AuditContext:
             total_results=summary.get("totalCount"),
             returned_granularity=meta.get("returnedGranularity"),
             returned_schemas=returned_schemas,
-            size_bytes=(
-                len(body)
-                if body is not None
-                else None
-            ),
+            size_bytes=len(body) if body is not None else None,
             serialization_status="success"
         )
 
@@ -770,6 +805,31 @@ class AuditContext:
             **kwargs
         )
 
+    def extract_response_identifiers(
+        self,
+        response_data: dict
+    ) -> list[str]:
+
+        result_sets = (
+            response_data
+            .get("response", {})
+            .get("resultSets", [])
+        ) or []
+
+        identifiers = []
+
+        for result_set in result_sets:
+            for record in result_set.get("results", []) or []:
+                if not isinstance(record, dict):
+                    continue
+
+                for key in ("id", "variantInternalId"):
+                    identifier = record.get(key)
+
+                    if identifier is not None:
+                        identifiers.append(str(identifier))
+
+        return list(dict.fromkeys(identifiers))
 
     def set_action(
         self,
