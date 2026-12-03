@@ -12,7 +12,7 @@ from beacon.connections.mongo import conf as mongo_conf
 import os
 from beacon.request.parameters import RequestMeta, SchemasPerEntity
 from pydantic import ValidationError
-from beacon.utils.modules import get_one_module_conf, load_source_module, get_endpoint_lookup_override
+from beacon.utils.modules import get_one_module_conf, load_source_module
 
 @log_with_args(config.level)
 def parse_query_string(self, request):
@@ -195,23 +195,14 @@ def set_entry_type_configuration(self):
                         if self.request_attributes.pre_entry_type == None:
                             self.request_attributes.function = param_value["functions"]["id_query_function_name_assigned"]
                         else:
-                            lookup_override = get_endpoint_lookup_override(self.request_attributes.pre_entry_type, self.request_attributes.entry_type)
-                            if lookup_override is not None:
-                                lookup_connection = lookup_override["connection"]
-                                self.request_attributes.source = lookup_connection["name"]
-                                self.request_attributes.function = lookup_connection["functions"]["function_name_assigned"]
-                            else:
-                                pre_endpoint_module = get_one_module_conf(self.request_attributes.pre_entry_type)
-                                for pre_entry_typeid, preparams in pre_endpoint_module.items():
-                                    for pre_param_key, pre_param_value in preparams.items():
-                                        if pre_param_key == 'lookups' and self.request_attributes.pre_entry_type != None:
-                                            for lookup_param_entry_id, lookup_param_value in pre_param_value.items():
-                                                endpoint_splitted = lookup_param_value["endpoint_name"].split('/')
-                                                if endpoint_splitted[0] == self.request_attributes.pre_entry_type and endpoint_splitted[2] == self.request_attributes.entry_type:
-                                                    #self.request_attributes.function = lookup_param_value["connection"]["functions"]["function_name_assigned"]
-                                                    lookup_connection = lookup_param_value["connection"]
-                                                    self.request_attributes.source = lookup_connection["name"]
-                                                    self.request_attributes.function = lookup_connection["functions"]["function_name_assigned"]
+                            pre_endpoint_module = get_one_module_conf(self.request_attributes.pre_entry_type)
+                            for pre_entry_typeid, preparams in pre_endpoint_module.items():
+                                for pre_param_key, pre_param_value in preparams.items():
+                                    if pre_param_key == 'lookups' and self.request_attributes.pre_entry_type != None:
+                                        for lookup_param_entry_id, lookup_param_value in pre_param_value.items():
+                                            endpoint_splitted = lookup_param_value["endpoint_name"].split('/')
+                                            if endpoint_splitted[0] == self.request_attributes.pre_entry_type and endpoint_splitted[2] == self.request_attributes.entry_type:
+                                                self.request_attributes.function = lookup_param_value["connection"]["functions"]["function_name_assigned"]
                     else:
                         self.request_attributes.function = param_value["functions"]["function_name_assigned"]
                 elif param_key == 'allow_queries_without_filters':

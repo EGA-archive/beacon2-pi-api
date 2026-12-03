@@ -46,8 +46,6 @@ class Diseases(BaseModel):
     stage: Optional[OntologyTerm]=None
     @field_validator('ageOfOnset')
     @classmethod
-    @field_validator('ageOfOnset')
-    @classmethod
     def check_ageOfOnset(cls, v: Union[str,dict]) -> Union[str,dict]:
         if v is None:
             return v

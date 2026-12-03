@@ -35,6 +35,32 @@ services:
       - pub
       - beacon-network
 
+  postgres:
+    image: postgres:16
+    container_name: omop-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: demo_omop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: lollypop
+      PGDATA: /var/lib/postgresql/data/pgdata
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+      - ./beacon/connections/postgresql_omop/init:/docker-entrypoint-initdb.d:ro
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d demo_omop"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+    networks:
+      - pub
   
   #templateUI:
     #image: ghcr.io/ega-archive/beacon-template-ui:main
