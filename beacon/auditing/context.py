@@ -206,7 +206,7 @@ class AuditContext:
 
     def enrich_semantic_action(
         self,
-        name: str,
+        category: Category,
         target: Target | None = None,
         outcome: Outcome | None = None
     ):
@@ -217,15 +217,16 @@ class AuditContext:
 
         for action in self.data.semantic_actions:
 
-            if action.name == name:
+            if action.category == category:
 
                 if target is not None:
-                    action.target = target
+                    action.target.identifiers = target.identifiers
 
                 if outcome is not None:
                     action.outcome = outcome
 
-                return
+                return True
+        return False
             
     def enrich_from_handler(self, handler, config):
         """
@@ -599,20 +600,6 @@ class AuditContext:
         with self._database_lock:
             self._database_operations.append(operation)
 
-    def update_database(self, **kwargs):
-        """
-        Update the database section of the audit record.
-
-        Allows partial updates to database auditing information,
-        such as selected connections and health checks, while
-        preserving existing values and validating the updated
-        data against the Pydantic model.
-        """
-        self.data.database = self._update_model(
-            self.data.database,
-            **kwargs
-        )
-
     def capture_effective_granularity(self, response_data):
         """
         Determine the effective granularity of each dataset
@@ -701,9 +688,8 @@ class AuditContext:
 
         if identifiers:
             self.enrich_semantic_action(
-                name="individual.query",
+                category=Category.data_access,
                 target=Target(
-                    type="individual",
                     identifiers=identifiers or None
                 ),
                 outcome=(

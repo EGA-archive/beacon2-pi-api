@@ -42,6 +42,7 @@ def get_phenotypic_endpoint(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @log_with_args(config.level)
 def get_phenotypic_endpoint_with_id(self, dataset: SingleDatasetResponse):
     genomicVariant_confile=import_genomicVariant_confile()
@@ -71,6 +72,7 @@ def get_phenotypic_endpoint_with_id(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @audit_event('database_operation')
 @log_with_args(config.level)
 def get_variants_of_phenotypic_endpoint(self, dataset: SingleDatasetResponse):
@@ -151,6 +153,7 @@ def get_variants_of_phenotypic_endpoint(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @audit_event('database_operation')
 @log_with_args(config.level)
 def get_phenotypic_endpoint_of_variants(self, dataset: SingleDatasetResponse):
@@ -285,6 +288,7 @@ def get_phenotypic_endpoint_of_variants(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @log_with_args(config.level)
 def get_variants_of_dataset(self, dataset: SingleDatasetResponse):
     # Initialize the query syntax.
@@ -311,6 +315,7 @@ def get_variants_of_dataset(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @log_with_args(config.level)
 def get_phenotypic_endpoint_of_dataset(self, dataset: SingleDatasetResponse):
     # Process filters
@@ -337,6 +342,7 @@ def get_phenotypic_endpoint_of_dataset(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @audit_event('database_operation')
 @log_with_args(config.level)
 def get_phenotypic_endpoint_of_cohort(self, dataset: SingleDatasetResponse):
@@ -367,6 +373,7 @@ def get_phenotypic_endpoint_of_cohort(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @audit_event('database_operation')
 @log_with_args(config.level)
 def get_variants_of_cohort(self, dataset: SingleDatasetResponse):
@@ -419,6 +426,7 @@ def get_variants_of_cohort(self, dataset: SingleDatasetResponse):
     responseClass = get_docs_by_response_type(self, include, query, dataset, limit, skip)
     return responseClass
 
+@audit_database
 @audit_event('database_operation')
 @log_with_args(config.level)
 def get_phenotypic_cross_query(self, dataset: SingleDatasetResponse):

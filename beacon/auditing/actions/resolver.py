@@ -72,16 +72,21 @@ class SemanticActionResolver:
                 definition.category
             )
 
-            target_type = resource_type
+            target_type = parts[-1]
             description = definition.description
 
             # Resolve resource-specific actions.
             if endpoint in RESOURCE_ACTIONS:
 
-                if len(parts) > 1:
+                if len(parts) == 2:
                     name = f"{resource_type}.retrieve"
                     description = (
                         f"Retrieve a specific {resource_type}"
+                    )
+                elif len(parts) > 2:
+                    name = f"{resource_type}.cross_query"
+                    description = (
+                        f"Perform a {resource_type} cross query to get {parts[-1]}"
                     )
 
                 else:

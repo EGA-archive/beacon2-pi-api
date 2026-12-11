@@ -45,7 +45,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
-    "genomicVariants": SemanticAction(
+    "g_variants": SemanticAction(
         "genomic_variant.query",
         "genomic_variant",
         "Query genomic variants",
