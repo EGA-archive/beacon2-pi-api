@@ -715,11 +715,16 @@ class AuditContext:
 
         meta = response_data.get("meta", {})
         summary = response_data.get("responseSummary", {})
-
+        response_data_response = response_data.get("response", {})
         response_type = None
+        returned_results = 0
+        if response_data_response!={}:
+            if "resultSets" in response_data_response:
+                response_type = "resultSet"
+                for dataset_response in response_data_response["resultSets"]:
+                    if 'results' in dataset_response:
+                        returned_results+=len(dataset_response["results"])
 
-        if "resultSets" in response_data:
-            response_type = "resultSet"
 
         elif "exists" in summary:
             response_type = "boolean"
@@ -733,7 +738,8 @@ class AuditContext:
             status_code=response.status,
             response_type=response_type,
             exists=summary.get("exists"),
-            total_results=summary.get("totalCount"),
+            total_results=summary.get("numTotalResults"),
+            returned_results=returned_results,
             returned_granularity=meta.get("returnedGranularity"),
             returned_schemas=returned_schemas,
             size_bytes=len(body) if body is not None else None,
@@ -835,46 +841,12 @@ class AuditContext:
 
         return list(dict.fromkeys(identifiers))
 
-    def set_action(
-        self,
-        name,
-        category,
-        target=None,
-        attributes=None
-    ):
-        """
-        Initialize the semantic action associated with the current request.
-        """
-
-        self.update_action(
-            name=name,
-            category=category,
-            target=target,
-            attributes=attributes or {},
-            outcome="pending"
-        )
-
     def record_semantic_action(self, action):
         """
         Append a secondary semantic event to the current audit record.
         """
 
         self.data.semantic_actions.append(action)
-
-    def update_action(self, **kwargs):
-        """
-        Update the semantic action associated with the current audit record.
-
-        Allows decorators and other application components to define
-        the action being performed, its target, outcome and context.
-        """
-
-        self.data.action = self._update_model(
-            self.data.action,
-            **kwargs
-        )
-
-
 
     def calculate_record_hash(self):
         """

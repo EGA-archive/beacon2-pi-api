@@ -78,7 +78,8 @@ def audit_authentication(func):
                 # Record the failed authentication semantic action.
                 audit.record_semantic_action(
                     SemanticActionResolver.resolve_event(
-                        "authentication.failure"
+                        "authentication.failure",
+                        reason="Authentication credentials are invalid or expired.",
                     )
                 )
 

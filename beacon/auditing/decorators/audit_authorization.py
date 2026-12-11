@@ -153,7 +153,8 @@ def audit_authorization(func):
             audit.record_semantic_action(
                 SemanticActionResolver.resolve_event(
                     "authorization.denied",
-                    outcome=Outcome.denied
+                    outcome=Outcome.denied,
+                    reason="One or more requested datasets are not authorized for access.",
                 )
             )
 
