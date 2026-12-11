@@ -710,7 +710,9 @@ class AuditContext:
                 for dataset_response in response_data_response["resultSets"]:
                     if 'results' in dataset_response:
                         returned_results+=len(dataset_response["results"])
-
+            elif "collections" in response_data_response:
+                response_type="collection"
+                returned_results+=len(response_data_response["collections"])
 
         elif "exists" in summary:
             response_type = "boolean"
@@ -812,6 +814,12 @@ class AuditContext:
             .get("resultSets", [])
         ) or []
 
+        collections = (
+            response_data
+            .get("response", {})
+            .get("collections", [])
+        ) or []
+
         identifiers = []
 
         for result_set in result_sets:
@@ -824,6 +832,13 @@ class AuditContext:
 
                     if identifier is not None:
                         identifiers.append(str(identifier))
+
+        if identifiers == []:
+            for record in collections:
+                identifier = record.get("id")
+
+                if identifier is not None:
+                    identifiers.append(str(identifier))
 
         return list(dict.fromkeys(identifiers))
 
