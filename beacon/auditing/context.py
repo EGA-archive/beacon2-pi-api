@@ -756,6 +756,8 @@ class AuditContext:
             "type": error_type,
             "stage": stage,
             "message": message,
+            "http_status": http_status,
+            "expected": expected
             **kwargs
         }
 
@@ -829,7 +831,7 @@ class AuditContext:
                 if not isinstance(record, dict):
                     continue
 
-                for key in ("id", "variantInternalId"):
+                for key in ("id", "variantInternalId", "patientId"):
                     identifier = record.get(key)
 
                     if identifier is not None:
