@@ -14,6 +14,8 @@ from beacon.auditing.context import (
 from beacon.auditing.actions import SemanticActionResolver
 from beacon.auditing.models import Action, Target, Outcome
 
+import json
+
 def audit_trace(func):
     @wraps(func)
     async def wrapper_to_HTTP_get_and_post_handler(self, *args, **kwargs):
@@ -77,14 +79,41 @@ def audit_trace(func):
 
                 audit.capture_response(result)
 
+                
+
                 if result.status < 400:
                     status = "completed"
 
                 elif result.status < 500:
+                    message=json.loads(result.body)["error"]["errorMessage"]
+                    http_status=result.status
+                    expected = True
+                    if result.status != 400:
+                        stage = "authentication"
+                    else:
+                        stage = "validation"
                     status = "rejected"
+                    audit.set_error(
+                        error_type="APIError",
+                        message=message,
+                        stage=stage,
+                        expected=expected,
+                        http_status=http_status
+                    )
 
                 else:
+                    message=json.loads(result.body)["error"]["errorMessage"]
+                    http_status=result.status
                     status = "failed"
+                    stage = "request_processing"
+                    expected = False
+                    audit.set_error(
+                        error_type="APIError",
+                        message=message,
+                        stage=stage,
+                        expected=expected,
+                        http_status=http_status
+                    )
 
 
             # Mark the HTTP request execution event as successful.
@@ -96,7 +125,7 @@ def audit_trace(func):
             return result
 
         except Exception as exc:
-
+            self.LOG.warning('here the exception')
             # Capture the exception in the audit context.
             audit.set_error(
                 error_type=type(exc).__name__,
@@ -124,6 +153,7 @@ def audit_trace(func):
                     self,
                     config
                 )
+
 
             except Exception as exc:
 

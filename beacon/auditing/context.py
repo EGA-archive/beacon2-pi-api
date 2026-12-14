@@ -747,9 +747,11 @@ class AuditContext:
         error_type,
         stage="execution",
         message=None,
+        http_status=None,
+        expected=None,
         **kwargs
     ):
-        # Populat the error of the auditing context
+        # Populate the error of the auditing context
         self.data.error = {
             "type": error_type,
             "stage": stage,
