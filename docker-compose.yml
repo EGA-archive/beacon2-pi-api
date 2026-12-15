@@ -210,6 +210,12 @@ services:
     depends_on:
       - rabbitmq
       - db
+    environment:
+      RABBITMQ_URL: amqp://audit_user:audit_password@rabbitmq:5672/
+      AUDIT_STORAGE_ENDPOINT: ${AUDIT_STORAGE_ENDPOINT}
+      AUDIT_STORAGE_BUCKET: ${AUDIT_STORAGE_BUCKET}
+      AUDIT_STORAGE_ACCESS_KEY: ${AUDIT_STORAGE_ACCESS_KEY}
+      AUDIT_STORAGE_SECRET_KEY: ${AUDIT_STORAGE_SECRET_KEY}
     networks:
       - pub
 
