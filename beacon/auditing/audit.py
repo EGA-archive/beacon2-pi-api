@@ -14,7 +14,10 @@ from beacon.auditing.context import (
 from beacon.auditing.actions import SemanticActionResolver
 from beacon.auditing.models import Outcome
 from beacon.auditing.publisher import AuditPublisher
-from beacon.auditing.integrity import calculate_record_hash
+from beacon.auditing.integrity import (
+                        calculate_record_hash,
+                        verify_record_hash,
+                    )
 
 
 audit_publisher = AuditPublisher(
@@ -157,7 +160,7 @@ def audit_trace(func):
 
             finally:
 
-                # Final enrichment and audit finalization.
+                # Final enrichment.
                 try:
                     audit.enrich_from_handler(
                         self,
@@ -177,36 +180,42 @@ def audit_trace(func):
                         "Could not enrich audit record"
                     )
 
+                # Finalize the audit record.
                 audit.finalize(status=status)
 
-                # TODO: Retrieve the previous hash from a
-                # trusted, properly sequenced hash-chain store.
-                previous_hash = None
+                # The previous hash will eventually be supplied by
+                # a sequential chain manager in the consumer.
+                previous_record_hash = None
 
-                # Set integrity fields BEFORE serialization.
-                audit.data.integrity.previous_record_hash = (
-                    previous_hash
-                )
-
+                # Set persistence state before hashing.
                 audit.data.integrity.persistence_status = "pending"
 
-                # Serialize exactly once.
+                # Serialize the audit record exactly once.
+                # This dictionary is both hashed and published.
                 audit_payload = audit.serialize()
 
-                # Ensure the integrity fields exist.
+                # Ensure the integrity fields are present in the
+                # serialized dictionary before calculating its hash.
                 audit_payload.setdefault("integrity", {})
 
-                # Hash the exact dictionary that will be published,
-                # with record_hash set to None.
+                audit_payload["integrity"][
+                    "previous_record_hash"
+                ] = previous_record_hash
+
                 audit_payload["integrity"]["record_hash"] = None
 
+                # Calculate the hash from the exact serialized payload.
                 record_hash = calculate_record_hash(audit_payload)
 
-                # Update the model for consistency.
-                audit.data.integrity.record_hash = record_hash
-
-                # Update the SAME dictionary that will be published.
+                # Store the hash in the payload.
                 audit_payload["integrity"]["record_hash"] = record_hash
+
+                # Keep the in-memory model consistent with the payload.
+                audit.data.integrity.previous_record_hash = (
+                    previous_record_hash
+                )
+
+                audit.data.integrity.record_hash = record_hash
 
                 self.LOG.info(
                     "Finalized audit record: %s",
@@ -218,8 +227,24 @@ def audit_trace(func):
                     record_hash,
                 )
 
-                # Publish the completed audit record.
+                self.LOG.debug(
+                    "Previous audit record hash: %s",
+                    previous_record_hash,
+                )
+
+                # Publish the exact dictionary that was hashed.
                 try:
+
+
+                    integrity = audit_payload.get("integrity", {})
+
+                    self.LOG.warning(
+                        "API PUBLISH HASH audit_id=%s stored=%s calculated=%s verified=%s",
+                        audit_payload.get("audit_id"),
+                        integrity.get("record_hash"),
+                        calculate_record_hash(audit_payload),
+                        verify_record_hash(audit_payload),
+                    )
                     await audit_publisher.publish(
                         event_type="api.audit",
                         payload=audit_payload,
@@ -236,8 +261,8 @@ def audit_trace(func):
                         audit.data.audit_id,
                     )
 
-                    # Do not change the hashed audit record here.
                     # A durable outbox is needed to guarantee delivery.
+                    # Do not modify the hashed payload after this point.
 
         finally:
             # Always restore ContextVars.

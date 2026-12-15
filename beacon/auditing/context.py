@@ -261,11 +261,17 @@ class AuditContext:
     @classmethod
     def sanitize_query_value(cls, key, value):
         """
-        In case any parameter is sensitive to be shown, this method masks it and grabs the initial 3 letters or just *** in case the variable is shorter than 3.
+        Mask sensitive query parameters and HTTP headers.
+        Retain the first two characters for values longer than
+        two characters; otherwise, return "***".
         """
 
-        if key.casefold() in cls.SENSITIVE_QUERY_PARAMETERS:
+        sensitive_keys = (
+            cls.SENSITIVE_QUERY_PARAMETERS
+            | cls.SENSITIVE_HEADERS
+        )
 
+        if key.casefold() in sensitive_keys:
             value = str(value)
 
             return {
