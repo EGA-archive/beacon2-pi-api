@@ -235,11 +235,8 @@ async def authentication(self, access_token):
     try:
         idp_issuer, user_info, idp_jwks_url, aud = fetch_idp(self, access_token)
         access_token_validation = validate_access_token(self, access_token, idp_issuer, idp_jwks_url, aud)
-        self.LOG.warning(access_token_validation)
         if access_token_validation == True:
             user, list_visa_tokens = await fetch_user_info(self, access_token, user_info, idp_issuer, list_visa_tokens)
-            self.LOG.warning('here is my user')
-            self.LOG.warning(user)
             return user, list_visa_tokens
     except Exception as e:
         self.LOG.warning(e)

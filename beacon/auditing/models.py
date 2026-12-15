@@ -376,7 +376,6 @@ class Response(BaseModel):
     validation_status: ValidationStatus | None = None
     serialization_status: SerializationStatus | None = None
 
-
 class Error(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -388,7 +387,6 @@ class Error(BaseModel):
     http_status: int | None = None
     expected: bool | None = None
     stack_trace_reference: str | None = None
-
 
 class Runtime(BaseModel):
     model_config = ConfigDict(

@@ -29,3 +29,5 @@ rfc3339_validator==0.1.4
 datamodel-code-generator==0.89.0
 psycopg2-binary==2.9.12
 SQLAlchemy==2.0.51
+boto3==1.45.0
+aio-pika==10.2.6

@@ -16,6 +16,16 @@ from beacon.auditing.models import Action, Target, Outcome
 
 import json
 
+from beacon.auditing.publisher import AuditPublisher
+import os
+
+audit_publisher = AuditPublisher(
+    rabbitmq_url=os.getenv(
+        "RABBITMQ_URL",
+        "amqp://audit_user:audit_password@rabbitmq:5672/"
+    )
+)
+
 def audit_trace(func):
     @wraps(func)
     async def wrapper_to_HTTP_get_and_post_handler(self, *args, **kwargs):
@@ -125,7 +135,6 @@ def audit_trace(func):
             return result
 
         except Exception as exc:
-            self.LOG.warning('here the exception')
             # Capture the exception in the audit context.
             audit.set_error(
                 error_type=type(exc).__name__,
@@ -203,6 +212,19 @@ def audit_trace(func):
                 audit.data.integrity.persistence_status = "pending"
 
                 try:
+
+                    await audit_publisher.publish(
+                        event_type="api.audit",
+                        payload=audit.serialize()
+                    )
+
+                    audit.data.integrity.persistence_status = "published"
+
+                    self.LOG.info(
+                        "Audit record published to RabbitMQ: %s",
+                        audit.data.audit_id
+                    )
+
 
                     # TODO: Persist the serialized audit record.
                     # await persist_audit(audit.serialize())
