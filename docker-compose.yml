@@ -237,4 +237,3 @@ services:
 
 volumes:
   rabbitmq_data:
-  permanent_files_state:

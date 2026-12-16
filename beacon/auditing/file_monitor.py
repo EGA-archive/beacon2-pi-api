@@ -1,31 +1,32 @@
 
 import asyncio
 import hashlib
-import json
 import os
-import stat
 import pwd
+import stat
+import uuid
 
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from beacon.auditing.publisher import AuditPublisher
+from beacon.auditing.integrity import calculate_record_hash
+from beacon.connections.mongo.client import get_client
 
 
 uid = os.getuid()
 username = pwd.getpwuid(uid).pw_name
 
-# Configure these paths for your container.
 MONITORED_PATHS = [
     "/beacon/conf/conf.py",
-    "/beacon/conf/conf_default.py"
+    "/beacon/conf/conf_default.py",
 ]
 
-# This file must persist across restarts and be protected from the API.
-STATE_FILE = Path("/var/lib/permanent_files/state.json")
-
 SCAN_INTERVAL_SECONDS = 5
+
+MONGO_DATABASE = "beacon"
+STATE_COLLECTION = "file_monitor_state"
 
 
 def utc_now() -> str:
@@ -33,14 +34,13 @@ def utc_now() -> str:
 
 
 def file_snapshot(path_string: str) -> dict[str, Any]:
-    """Return a fingerprint of a file without following symlinks."""
+    """Return a fingerprint without following the final symlink."""
+
     path = Path(path_string)
 
     try:
-        # Get metadata about the file to audit
         info = path.lstat()
 
-        # if the path is a symlink, it records information about the link and returns without trying to hash the target file
         if stat.S_ISLNK(info.st_mode):
             return {
                 "status": "symlink",
@@ -50,11 +50,10 @@ def file_snapshot(path_string: str) -> dict[str, Any]:
                 "gid": info.st_gid,
             }
 
-        # if the path is not pointing to a file that has the extension of a modifiable file, return the inormation about it
         if not stat.S_ISREG(info.st_mode):
             return {
                 "status": "not_regular_file",
-                "target": path,
+                "target": str(path),
                 "mode": stat.S_IMODE(info.st_mode),
                 "uid": info.st_uid,
                 "gid": info.st_gid,
@@ -62,16 +61,12 @@ def file_snapshot(path_string: str) -> dict[str, Any]:
 
         digest = hashlib.sha256()
 
-        # Open without following symlinks if supported by Linux.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        # Here finally we read the file
         fd = os.open(path, flags)
 
         try:
-            # Get medatadata of the finally opened file
             opened_info = os.fstat(fd)
 
-            # Ensure the opened file is the same object inspected above.
             if (
                 opened_info.st_dev != info.st_dev
                 or opened_info.st_ino != info.st_ino
@@ -79,14 +74,12 @@ def file_snapshot(path_string: str) -> dict[str, Any]:
             ):
                 raise OSError("File changed while being inspected")
 
-            # Hash the file to check the integrity of the file's content in case they change
             with os.fdopen(fd, "rb", closefd=False) as file:
                 for chunk in iter(
                     lambda: file.read(1024 * 1024), b""
                 ):
                     digest.update(chunk)
 
-            # Check if the file changed while being hashed
             after = os.fstat(fd)
 
             if (
@@ -112,44 +105,23 @@ def file_snapshot(path_string: str) -> dict[str, Any]:
         return {"status": "missing"}
 
     except (PermissionError, OSError) as exc:
-        # Don't interpret an inspection failure as a deletion.
         return {
             "status": "inspection_error",
             "error": type(exc).__name__,
         }
 
 
-def load_state() -> dict[str, Any] | None:
-    try:
-        with STATE_FILE.open(encoding="utf-8") as file:
-            return json.load(file)
-    except FileNotFoundError:
-        return None
-
-
-def save_state(state: dict[str, Any]) -> None:
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temp = STATE_FILE.with_suffix(".tmp")
-
-    with temp.open("w", encoding="utf-8") as file:
-        json.dump(state, file, sort_keys=True)
-        file.flush()
-        os.fsync(file.fileno())
-
-    os.replace(temp, STATE_FILE)
-
-
 def classify_change(
     old: dict[str, Any],
     new: dict[str, Any],
 ) -> str | None:
+
     if old == new:
         return None
 
     old_status = old["status"]
     new_status = new["status"]
 
-    # Inspection errors are not proof of a file change.
     if new_status == "inspection_error":
         return None
 
@@ -163,6 +135,7 @@ def classify_change(
         return "file.deleted"
 
     if old_status == "present" and new_status == "present":
+
         if old.get("sha256") != new.get("sha256"):
             return "file.modified"
 
@@ -175,146 +148,309 @@ def classify_change(
     return None
 
 
-def make_event_id(
+def build_file_audit_event(
     path: str,
-    old: dict[str, Any],
-    new: dict[str, Any],
+    old: dict,
+    new: dict,
     event_type: str,
-) -> str:
-    # Generate a same id for an event with the same parameters to ensure it can't be repeated
-    raw = json.dumps(
-        [path, event_type, old, new],
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode()
+) -> dict:
 
-    return hashlib.sha256(raw).hexdigest()
+    # A unique ID identifies this occurrence of a change.
+    # It is stored in MongoDB before publication and reused on retry.
+    event_id = str(uuid.uuid4())
 
+    event = {
+        "audit_id": event_id,
+        "event_id": event_id,
+
+        "timestamp": utc_now(),
+
+        "actor": username,
+
+        "auth": {
+            "method": "file_monitor",
+            "uid": uid,
+        },
+
+        "source": "local_system.file_monitor",
+
+        "target": path,
+
+        "previous_state": old,
+        "current_state": new,
+
+        "outcome": "observed",
+
+        "integrity": {
+            "record_hash": None,
+            "previous_record_hash": None,
+        },
+    }
+
+    event["integrity"]["record_hash"] = (
+        calculate_record_hash(event)
+    )
+
+    return event
+
+# Create class for instantiating auditing events for files modification
 
 class FileMonitor:
+
     def __init__(
         self,
         publisher: AuditPublisher,
+        collection,
         paths: list[str],
         interval: int = SCAN_INTERVAL_SECONDS,
     ):
+
         self.publisher = publisher
+        self.collection = collection
+
         self.paths = list(dict.fromkeys(
             str(Path(p).absolute()) for p in paths
         ))
+
         self.interval = interval
-        self.state: dict[str, Any] = {}
+
+    # Initialize mongoDB and update/insert record for the state of the modified files
+
+    def initialize_path(self, path: str) -> None:
+
+        snapshot = file_snapshot(path)
+
+        self.collection.update_one(
+            {"_id": path},
+            {
+                "$setOnInsert": {
+                    "snapshot": snapshot,
+                    "created_at": utc_now(),
+                }
+            },
+            upsert=True,
+        )
 
     async def initialize(self) -> None:
-        # First we load the state file of all the files to audit in a python dictionary
-        loaded = await asyncio.to_thread(load_state)
 
-        if loaded is None:
-            # First run establishes whether the file was already existing or not, etc., not an audit of
-            # historical changes. Review files before doing this.
-            self.state = {
-                path: await asyncio.to_thread(file_snapshot, path)
-                for path in self.paths
-            }
-            await asyncio.to_thread(save_state, self.state)
-            return
-
-        self.state = loaded
-
-        # Include paths added to the configuration after startup.
         for path in self.paths:
-            if path not in self.state:
-                self.state[path] = {"status": "missing"}
+
+            await asyncio.to_thread(
+                self.initialize_path,
+                path,
+            )
+
+        print(
+            "File Monitor initialized using MongoDB state",
+            flush=True,
+        )
+
+    # Store an event that still needs to happen to record it until the event is finally published
+
+    def stage_pending_event(
+        self,
+        path: str,
+        event_type: str,
+        event: dict,
+        new_state: dict,
+    ) -> None:
+
+        result = self.collection.update_one(
+            {
+                "_id": path,
+                "pending_event": {"$exists": False},
+            },
+            {
+                "$set": {
+                    "pending_event": {
+                        "event_type": event_type,
+                        "event": event,
+                        "new_state": new_state,
+                        "created_at": utc_now(),
+                    }
+                }
+            },
+        )
+
+        if result.matched_count != 1:
+            raise RuntimeError(
+                f"Could not stage pending event for {path}. "
+                "Another monitor may be processing this path."
+            )
+
+    # Publish a pending event and update the mongoDB record to new state
+
+    async def publish_pending_event(
+        self,
+        path: str,
+        pending: dict,
+    ) -> None:
+
+        event = pending["event"]
+        event_type = pending["event_type"]
+
+        # If publication fails, the pending event remains in MongoDB.
+        await self.publisher.publish(
+            event_type,
+            event,
+        )
+
+        # Only advance the baseline after publication succeeds.
+        result = await asyncio.to_thread(
+            self.collection.update_one,
+            {
+                "_id": path,
+                "pending_event.event.audit_id": event["audit_id"],
+            },
+            {
+                "$set": {
+                    "snapshot": pending["new_state"],
+                    "last_observed": utc_now(),
+                },
+                "$unset": {
+                    "pending_event": "",
+                },
+            },
+        )
+
+        if result.modified_count != 1:
+            raise RuntimeError(
+                f"Could not commit file-monitor state for {path}"
+            )
+
+        print(
+            f"Published and committed {event_type}: {path}",
+            flush=True,
+        )
+
+    # Scan file for a pending event
 
     async def scan_once(self) -> None:
-        # Work against a copy; commit the new baseline only after
-        # all detected events have been published successfully.
-        next_state = dict(self.state)
 
         for path in self.paths:
-            old = self.state.get(path, {"status": "missing"})
 
-            new = await asyncio.to_thread(file_snapshot, path)
+            document = await asyncio.to_thread(
+                self.collection.find_one,
+                {"_id": path},
+            )
 
-            if new["status"] == "inspection_error":
+            if document is None:
+                raise RuntimeError(
+                    f"Missing MongoDB baseline for {path}"
+                )
+
+            # Always retry an existing pending event first.
+            pending = document.get("pending_event")
+
+            if pending is not None:
+
                 print(
-                    f"Cannot inspect monitored file {path}: "
-                    f"{new['error']}",
+                    f"Retrying pending file event: {path}",
                     flush=True,
                 )
-                event_type='file.inspection_error'
-                event={}
-                event["error"] = {
-                    "type": "inspection_error",
-                    "target": path,
-                    "actor": username
-                }
+
+                await self.publish_pending_event(
+                    path,
+                    pending,
+                )
+
+                continue
+
+            old = document["snapshot"]
+
+            new = await asyncio.to_thread(
+                file_snapshot,
+                path,
+            )
+
+            if new["status"] == "inspection_error":
+
+                if old.get("status") == "inspection_error":
+                    continue
+
+                print(
+                    f"Cannot inspect {path}: {new['error']}",
+                    flush=True,
+                )
+
+                event_type = "file.inspection_error"
+
             else:
 
                 event_type = classify_change(old, new)
+
                 if event_type is None:
-                    # if event type hasn't been classified, discard it (possible corner case errors not related to the file)
-                    next_state[path] = new
                     continue
 
-                event_id = make_event_id(path, old, new, event_type)
+            event = build_file_audit_event(
+                path=path,
+                old=old,
+                new=new,
+                event_type=event_type,
+            )
 
+            # Persist the event before publishing it.
+            await asyncio.to_thread(
+                self.stage_pending_event,
+                path,
+                event_type,
+                event,
+                new,
+            )
 
-                event = {
+            pending = {
+                "event_type": event_type,
+                "event": event,
+                "new_state": new,
+            }
 
-                    "event_id": event_id,
+            await self.publish_pending_event(
+                path,
+                pending,
+            )
 
-                    "actor": username,
-
-                    "auth": {
-                        "method": 'auditd',
-                        "uid": uid,
-                    },
-
-                    "source": 'localsystem file_monitor',
-
-                    "target": path,
-
-                    "previous_state": old,
-                    "current_state": new,
-                    "outcome": "observed"
-                }
-
-
-
-            # Let failures propagate. Do not advance the baseline
-            # past a change that wasn't successfully published.
-            await self.publisher.publish(event_type, event)
-
-            next_state[path] = new
-
-        await asyncio.to_thread(save_state, next_state)
-        self.state = next_state
+    # Initialize the file monitoring for auditing modified files
 
     async def run(self) -> None:
+
         await self.initialize()
 
         while True:
+
             await self.scan_once()
+
             await asyncio.sleep(self.interval)
 
 
 async def main() -> None:
+
     rabbitmq_url = os.environ["RABBITMQ_URL"]
 
-    publisher = AuditPublisher(rabbitmq_url)
-    await publisher.connect()
+    mongo_client = get_client()
 
-    monitor = FileMonitor(
-        publisher=publisher,
-        paths=MONITORED_PATHS,
-        interval=SCAN_INTERVAL_SECONDS,
-    )
+    collection = mongo_client[
+        MONGO_DATABASE
+    ][STATE_COLLECTION]
+
+    publisher = AuditPublisher(rabbitmq_url)
 
     try:
+
+        await publisher.connect()
+
+        monitor = FileMonitor(
+            publisher=publisher,
+            collection=collection,
+            paths=MONITORED_PATHS,
+            interval=SCAN_INTERVAL_SECONDS,
+        )
+
         await monitor.run()
+
     finally:
+
         await publisher.close()
+        mongo_client.close()
 
 
 if __name__ == "__main__":
