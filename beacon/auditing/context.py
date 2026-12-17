@@ -763,7 +763,7 @@ class AuditContext:
             "stage": stage,
             "message": message,
             "http_status": http_status,
-            "expected": expected
+            "expected": expected,
             **kwargs
         }
 
