@@ -106,14 +106,25 @@ def audit_authorization(func):
 
         # Create an authorization decision for every authorized dataset.
         for dataset in authorized_datasets:
+            GRANULARITY_RANK = {
+                "record": 0,
+                "count": 1,
+                "boolean": 2,
+            }
 
+            effective_granularity = max(
+                requested_granularity,
+                dataset.granularity,
+                key=lambda value: GRANULARITY_RANK[value],
+            )
+            
             decisions.append({
                 "dataset": dataset.dataset,
                 "security_level": dataset.security_level,
                 "allowed": True,
                 "requested_granularity": requested_granularity,
                 "allowed_granularity": dataset.granularity,
-                "effective_granularity": None,
+                "effective_granularity": effective_granularity,
                 "reason": "permission_granted"
             })
 

@@ -606,72 +606,6 @@ class AuditContext:
         with self._database_lock:
             self._database_operations.append(operation)
 
-    def capture_effective_granularity(self, response_data):
-        """
-        Determine the effective granularity of each dataset
-        based on the actual API response.
-
-        Possible values:
-            - record
-            - count
-            - boolean
-            - None (not determinable)
-        """
-
-        result_sets = (
-            response_data
-            .get("response", {})
-            .get("resultSets", [])
-        )
-
-        decisions = self.data.authorization.decisions
-
-        # Build the mapping between dataset identifiers
-        # and their effective returned granularity.
-        effective_granularities = {}
-
-        for result in result_sets:
-
-            dataset_id = result.get("id")
-
-            if not dataset_id:
-                continue
-
-            if result.get("results") is not None:
-                granularity = "record"
-
-            elif result.get("resultsCount") is not None:
-                granularity = "count"
-
-            elif isinstance(result.get("exists"), bool):
-                granularity = "boolean"
-
-            else:
-                granularity = None
-
-            effective_granularities[dataset_id] = granularity
-
-        # Update authorization decisions.
-        updated_decisions = []
-
-        for decision in decisions:
-            effective = effective_granularities.get(
-                decision.dataset
-            )
-
-            updated_decisions.append(
-                decision.model_copy(
-                    update={
-                        "effective_granularity": effective
-                    }
-                )
-            )
-        # Persist the updated authorization decisions.
-        self.data.authorization = self._update_model(
-            self.data.authorization,
-            decisions=updated_decisions
-        )
-
     @audit_event('http_response')
     def capture_response(self, response):
 
@@ -684,10 +618,6 @@ class AuditContext:
                 response_data = json.loads(body)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 response_data = {}
-
-        # Capture effective granularity.
-        if response_data.get("response", {}).get("resultSets"):
-            self.capture_effective_granularity(response_data)
 
         # Extract identifiers from the response.
         identifiers = self.extract_response_identifiers(response_data)
