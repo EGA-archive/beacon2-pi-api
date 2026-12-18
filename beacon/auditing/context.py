@@ -92,7 +92,6 @@ class AuditContext:
             authorization={
                 "requested_datasets": [],
                 "authorized_datasets": [],
-                "rejected_datasets": [],
                 "decisions": []
             },
 
@@ -123,7 +122,6 @@ class AuditContext:
 
             database={
                 "connections_selected": [],
-                "health_checks": [],
                 "operations": []
             },
 
@@ -163,7 +161,6 @@ class AuditContext:
         # Database auditing state
         self._database_lock = threading.Lock()
         self._database_operations = []
-        self._database_health_checks = []
         self._database_connections = []
 
     @staticmethod

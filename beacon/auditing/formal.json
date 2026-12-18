@@ -255,7 +255,6 @@
       "required": [
         "requested_datasets",
         "authorized_datasets",
-        "rejected_datasets",
         "decisions"
       ],
       "properties": {
@@ -266,12 +265,6 @@
           }
         },
         "authorized_datasets": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "rejected_datasets": {
           "type": "array",
           "items": {
             "type": "string"
@@ -444,10 +437,6 @@
         "connections_selected": {
           "type": "array",
           "items": {"$ref": "#/$defs/database_connection"}
-        },
-        "health_checks": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/database_health_check"}
         },
         "operations": {
           "type": "array",
