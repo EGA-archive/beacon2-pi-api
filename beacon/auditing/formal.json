@@ -430,7 +430,6 @@
       "type": "object",
       "required": [
         "connections_selected",
-        "health_checks",
         "operations"
       ],
       "properties": {
@@ -446,28 +445,7 @@
       "additionalProperties": false
     },
     "database_connection": {
-      "type": "object",
-      "required": ["connection", "database", "status"],
-      "properties": {
-        "connection": {"type": "string"},
-        "database": {"type": ["string", "null"]},
-        "cluster": {"type": ["boolean", "null"]},
-        "status": {
-          "enum": ["selected", "connected", "failed", "unknown"]
-        },
-        "pool": {
-          "type": ["object", "null"],
-          "properties": {
-            "max_pool_size": {"type": ["integer", "null"]},
-            "min_pool_size": {"type": ["integer", "null"]},
-            "server_selection_timeout_ms": {"type": ["integer", "null"]},
-            "connect_timeout_ms": {"type": ["integer", "null"]},
-            "wait_queue_timeout_ms": {"type": ["integer", "null"]}
-          },
-          "additionalProperties": false
-        }
-      },
-      "additionalProperties": false
+      "type": "string"
     },
     "database_health_check": {
       "type": "object",

@@ -484,6 +484,14 @@ class AuditContext:
         with self._database_lock:
             self._database_operations.append(operation)
 
+    def record_database_connections(self, connections):
+        """
+        Record the database connections selected for this request.
+        """
+
+        with self._database_lock:
+            self._database_connections = list(connections)
+
     def capture_response(self, response):
 
         body = response.body
@@ -811,13 +819,13 @@ class AuditContext:
         # Transfer database operations into the audit model.
         with self._database_lock:
 
-            operations = list(
-                self._database_operations
-            )
+            operations = list(self._database_operations)
+            connections = list(self._database_connections)
 
         self.data.database = self._update_model(
             self.data.database,
-            operations=operations
+            operations=operations,
+            connections_selected=connections
         )
 
         # Finalize the audit record.
