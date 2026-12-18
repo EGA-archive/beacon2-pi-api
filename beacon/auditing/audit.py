@@ -84,12 +84,6 @@ def audit_trace(func):
                     exc,
                 )
 
-            # Record HTTP request execution.
-            event_id = audit.add_execution_event(
-                event="http_request",
-                function=func.__name__,
-            )
-
             status = "interrupted"
 
             try:
@@ -133,11 +127,6 @@ def audit_trace(func):
 
                         status = "failed"
 
-                audit.complete_execution_event(
-                    event_id,
-                    status="success",
-                )
-
                 return result
 
             except Exception as exc:
@@ -146,12 +135,6 @@ def audit_trace(func):
                     error_type=type(exc).__name__,
                     message=str(exc),
                     stage="execution",
-                )
-
-                audit.complete_execution_event(
-                    event_id,
-                    status="failed",
-                    error_type=type(exc).__name__,
                 )
 
                 status = "failed"

@@ -8,8 +8,6 @@ import math
 from beacon.utils.handovers import list_of_handovers_per_dataset
 from beacon.conf import conf_override
 from beacon.utils.modules import load_types_of_results, load_class
-from beacon.auditing.decorators.audit_event import audit_event
-
 
 def validate_count_precision(v: str) -> str:
     if isinstance(v, str) and v not in ['exact', 'imprecise', 'rounded']:
@@ -29,7 +27,6 @@ def make_ResultsetInstance(self):
 
 
     @classmethod
-    @audit_event('granularity_enforcement')
     def build_response_by_dataset(cls, datasetInstance, allowed_granularity, granularity):
         resultsHandovers = None
         countAdjustedTo = None

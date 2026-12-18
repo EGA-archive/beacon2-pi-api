@@ -19,7 +19,6 @@
     "configuration",
     "budget",
     "database",
-    "execution",
     "response",
     "error",
     "runtime",
@@ -88,9 +87,6 @@
     },
     "database": {
       "$ref": "#/$defs/database"
-    },
-    "execution": {
-      "$ref": "#/$defs/execution"
     },
     "response": {
       "$ref": "#/$defs/response"
@@ -534,47 +530,6 @@
       },
       "additionalProperties": false
     },
-    "execution": {
-      "type": "object",
-      "required": ["events"],
-      "properties": {
-        "events": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/execution_event"}
-        }
-      },
-      "additionalProperties": false
-    },
-    "execution_event": {
-      "type": "object",
-      "required": ["sequence", "name", "status", "started_at"],
-      "properties": {
-        "sequence": {"type": "integer", "minimum": 0},
-        "name": {"type": "string"},
-        "status": {
-          "enum": [
-            "started",
-            "success",
-            "failed",
-            "skipped",
-            "cancelled",
-            "timeout"
-          ]
-        },
-        "started_at": {"type": "string", "format": "date-time"},
-        "completed_at": {
-          "type": ["string", "null"],
-          "format": "date-time"
-        },
-        "duration_ms": {
-          "type": ["number", "null"],
-          "minimum": 0
-        },
-        "details": {"type": "object"},
-        "error_type": {"type": ["string", "null"]}
-      },
-      "additionalProperties": false
-    },
     "response": {
       "type": "object",
       "required": ["status_code"],
@@ -599,12 +554,6 @@
         "size_bytes": {
           "type": ["integer", "null"],
           "minimum": 0
-        },
-        "validation_status": {
-          "enum": ["success", "failed", "not_attempted", null]
-        },
-        "serialization_status": {
-          "enum": ["success", "failed", "not_attempted", null]
         }
       },
       "additionalProperties": false

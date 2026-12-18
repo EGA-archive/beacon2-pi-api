@@ -9,7 +9,6 @@ from beacon.budget.__main__ import check_budget
 from beacon.utils.modules import get_all_modules_datasets
 from beacon.response.classes import SingleDatasetResponse
 from beacon.exceptions.exceptions import InvalidRequest, NoPermissionsAvailable, NoTermsAndConditionsForResearcherAvailable
-from beacon.auditing.decorators.audit_event import audit_event
 
 @log_with_args(config.level)
 async def authorization(self):
@@ -57,7 +56,6 @@ async def get_datasets_list(self, authorized_datasets):
         response_datasets =  [element for element in authorized_datasets if element.dataset in [r['id'] for r in beacon_datasets]]
     return response_datasets
 
-@audit_event("authorization")
 def query_permissions(func):
     @log_with_args(config.level)
     async def permission(self):

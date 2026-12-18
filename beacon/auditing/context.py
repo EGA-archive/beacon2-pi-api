@@ -16,9 +16,6 @@ import socket
 import os
 
 import platform
-from beacon.auditing.decorators.audit_event import audit_event
-from beacon.auditing.context_vars import current_audit, current_handler
-from beacon.auditing.actions import SemanticActionResolver
 
 from beacon.auditing.models import (
     Action,
@@ -26,6 +23,8 @@ from beacon.auditing.models import (
     Outcome,
     Target,
 )
+
+from beacon.auditing.context_vars import current_audit, current_handler
 
 class AuditContext:
 
@@ -128,10 +127,6 @@ class AuditContext:
                 "operations": []
             },
 
-            execution={
-                "events": []
-            },
-
             response={
                 "status_code": None,
                 "response_type": None,
@@ -140,10 +135,8 @@ class AuditContext:
                 "returned_results": None,
                 "returned_granularity": None,
                 "returned_schemas": [],
-                "size_bytes": None,
-                "validation_status": "not_attempted",
-                "serialization_status": "not_attempted"
-            },
+                "size_bytes": None
+                                        },
 
             error=None,
 
@@ -482,118 +475,6 @@ class AuditContext:
             **kwargs
         )
 
-
-    def add_execution_event(
-        self,
-        event=None,
-        function=None,
-        name=None,
-        status="started",
-        **kwargs
-    ):
-        """
-        Method to add all the events that happen during a request processing to the auditing context.
-        """
-        event_name = name or event or "unknown"
-
-        details = {}
-
-        if function:
-            details["function"] = function
-
-        details.update(kwargs)
-        # Get the current events already in the auditing context
-        events = list(self.data.execution.events)
-
-        sequence = len(events)
-
-        now = datetime.now(timezone.utc)
-        # Initialize data context for the event to populate
-        event_data = {
-            "sequence": sequence,
-            "name": event_name,
-            "status": status,
-            "started_at": now,
-            "completed_at": None,
-            "duration_ms": None,
-            "details": details,
-            "error_type": None
-        }
-
-        # In case an event hasn't finished, add the time where the event is added. Otherwise, add the time as completed.
-        if status == "started":
-            self._event_timers[sequence] = perf_counter()
-        else:
-            event_data["completed_at"] = now
-
-        # Update the list of events
-        events.append(event_data)
-
-        # Insert the event to the context
-        self.data.execution = self._update_model(
-            self.data.execution,
-            events=events
-        )
-
-        return sequence
-
-    def complete_execution_event(
-        self,
-        sequence,
-        status="success",
-        error_type=None
-    ):
-        """
-        Method to state that an event has finished
-        """
-        # Collect the current list of events from execution
-        events = list(self.data.execution.events)
-
-        # In case the number of the sequence is already parsed, don't do anything.
-        if sequence >= len(events):
-            print(f"Invalid sequence: {sequence}, events: {len(events)}", flush=True)
-            return
-
-        # Grab the sequence event from execution in auditing context
-        event = events[sequence]
-
-        if event.sequence != sequence:
-            print(
-                f"Sequence mismatch: requested={sequence}, "
-                f"actual={event.sequence}", flush=True
-            )
-            return
-
-        # Add the timers of completion to the event
-        completed_at = datetime.now(timezone.utc)
-
-        started = self._event_timers.pop(sequence, None)
-
-        duration_ms = (
-            round((perf_counter() - started) * 1000, 2)
-            if started is not None
-            else None
-        )
-
-
-        # Update the event while validating it
-        updated_event = event.model_copy(
-            update={
-                "status": status,
-                "completed_at": completed_at,
-                "duration_ms": duration_ms,
-                "error_type": error_type
-            }
-        )
-
-        events[sequence] = updated_event
-
-        # Update execution to auditing context
-        self.data.execution = self._update_model(
-            self.data.execution,
-            events=events
-        )
-
     def record_database_operation(self, operation):
         """
         Record an individual database operation in a thread-safe
@@ -606,7 +487,6 @@ class AuditContext:
         with self._database_lock:
             self._database_operations.append(operation)
 
-    @audit_event('http_response')
     def capture_response(self, response):
 
         body = response.body
@@ -666,8 +546,7 @@ class AuditContext:
             returned_results=returned_results,
             returned_granularity=meta.get("returnedGranularity"),
             returned_schemas=returned_schemas,
-            size_bytes=len(body) if body is not None else None,
-            serialization_status="success"
+            size_bytes=len(body) if body is not None else None
         )
 
 
