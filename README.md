@@ -1,3 +1,7 @@
+<p>
+  <img src="https://github.com/EGA-archive/beacon2-pi-api/blob/develop_auditing/ri-tools/files/Beacon-PI.png" alt="Beacon Data Tools" width="200">
+</p>
+
 # Beacon v2 Production Implementation
 
 Welcome to Beacon v2 Production Implementation (B2PI). This is an application that makes an instance of Beacon v2 be production ready.
