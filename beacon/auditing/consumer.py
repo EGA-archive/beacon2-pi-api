@@ -79,15 +79,6 @@ def diagnose_api_hash(event):
     calculated_hash = calculate_record_hash(event)
     verified = verify_record_hash(event)
 
-    print(
-        f"CONSUMER HASH DIAGNOSTIC "
-        f"audit_id={audit_id} "
-        f"expected_hash={expected_hash} "
-        f"calculated_hash={calculated_hash} "
-        f"verified={verified}",
-        flush=True,
-    )
-
     if not expected_hash:
         raise ValueError(
             f"Missing API record hash: {audit_id}"
