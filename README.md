@@ -6,7 +6,7 @@
 
 Welcome to Beacon Production Implementation (B2PI). This is an application that makes an instance of Beacon v2 be production ready.
 
-[Beacon PI flow](https://beacon-documentation-demo.ega-archive.org/scheme_PI.svg)
+![Beacon PI flow](https://beacon-documentation-demo.ega-archive.org/scheme_PI.svg)
 
 ## Documentation
 
