@@ -76,8 +76,8 @@ ControlledAccessGrants:
       - https://rems.test.example.org/datasets/test-dataset
 ``` 
 
-##
+## Access token flow
 
-Here is an illustration showing the Auth Flow that Beacon PI follows:
+Here is an illustration showing the acces token Flow that takes place during an authorization bearer request in Beacon PI, that explains how all the configuration above works for your beacon that depends ond the security levels: public, registered and controlled configured for your datasets.
 
-
+![Audit schema](https://github.com/EGA-archive/beacon-production-prototype/blob/develop_auditing/ri-tools/files/visas_schema.png)

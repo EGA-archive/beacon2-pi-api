@@ -87,11 +87,7 @@ docker exec beaconprod python -m beacon.connections.mongo.extract_filtering_term
 
 #### Get descendant and semantic similarity terms
 
-*  If you have the ontologies loaded and the filtering terms extracted* , you can automatically get their descendant and semantic similarity terms by following the next two steps:
-
-1. Add your .obo files inside [ontologies](https://github.com/EGA-archive/beacon-production-prototype/tree/main/beacon/connections/mongo/ontologies) naming them as the ontology prefix in lowercase (e.g. ncit.obo) and rebuild the beacon container with:
-
-2. Run the following script:
+*  If you have the ontologies loaded and the filtering terms extracted* , you can automatically get their descendant and semantic similarity terms by running the folowing script:
 
 ```bash
 docker exec beaconprod python -m beacon.connections.mongo.get_descendants
@@ -104,7 +100,6 @@ Check the logs until the beacon is ready to be queried:
 ```bash
 docker compose logs -f beaconprod
 ```
-
 
 ## Services available in Docker Compose
 
