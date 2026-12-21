@@ -43,6 +43,74 @@ INTERNAL_FIELDS = {
     "archive_status",
 }
 
+async def process_message(message, collection, s3):
+    """Process one RabbitMQ audit message."""
+
+    try:
+        envelope = json.loads(message.body)
+
+        event = envelope.get(
+            "payload",
+            envelope,
+        )
+
+        audit_id = event["audit_id"]
+
+        print(
+            f"Processing audit event: {audit_id}",
+            flush=True,
+        )
+
+        # 1. Prepare and sequence the record.
+        chained_event, chain_sequence = (
+            await asyncio.to_thread(
+                prepare_chained_record,
+                event,
+                collection,
+            )
+        )
+
+        # 2. Archive the exact chained record.
+        archive_metadata = await archive_event(
+            s3,
+            chained_event,
+        )
+
+        # 3. Update MongoDB archive metadata.
+        await asyncio.to_thread(
+            collection.update_one,
+            {
+                "audit_id": audit_id,
+                "_chain_sequence": chain_sequence,
+            },
+            {
+                "$set": {
+                    **archive_metadata,
+                    "_chain_status": "archived",
+                }
+            },
+        )
+
+        print(
+            f"MongoDB archive metadata updated: {audit_id}",
+            flush=True,
+        )
+
+        # 4. Acknowledge only after successful archival.
+        await message.ack()
+
+    except Exception as exc:
+
+        print(
+            f"Failed processing message: {exc!r}",
+            flush=True,
+        )
+
+        await message.nack(
+            requeue=True
+        )
+
+        await asyncio.sleep(5)
 
 def is_not_found(exc):
     status = exc.response.get(
@@ -425,80 +493,11 @@ async def main():
         async with queue.iterator() as messages:
 
             async for message in messages:
-
-                try:
-
-                    envelope = json.loads(
-                        message.body
-                    )
-
-                    event = envelope.get(
-                        "payload",
-                        envelope,
-                    )
-
-                    audit_id = event["audit_id"]
-
-                    print(
-                        f"Processing audit event: {audit_id}",
-                        flush=True,
-                    )
-
-                    # 1. Prepare and sequence the record.
-                    chained_event, chain_sequence = (
-                        await asyncio.to_thread(
-                            prepare_chained_record,
-                            event,
-                            collection,
-                        )
-                    )
-
-                    # 2. Archive the exact chained record.
-                    archive_metadata = await archive_event(
-                        s3,
-                        chained_event,
-                    )
-
-                    # 3. Update MongoDB archive metadata.
-                    await asyncio.to_thread(
-                        collection.update_one,
-                        {
-                            "audit_id": audit_id,
-                            "_chain_sequence": chain_sequence,
-                        },
-                        {
-                            "$set": {
-                                **archive_metadata,
-                                "_chain_status": "archived",
-                            }
-                        },
-                    )
-
-                    print(
-                        f"MongoDB archive metadata updated: {audit_id}",
-                        flush=True,
-                    )
-
-                    print(
-                        f"Chain sequence: {chain_sequence}",
-                        flush=True,
-                    )
-
-                    # 4. Acknowledge only after successful archival.
-                    await message.ack()
-
-                except Exception as exc:
-
-                    print(
-                        f"Failed processing message: {exc!r}",
-                        flush=True,
-                    )
-
-                    await message.nack(
-                        requeue=True
-                    )
-
-                    await asyncio.sleep(5)
+                await process_message(
+                    message,
+                    collection,
+                    s3,
+                )
 
     finally:
 
