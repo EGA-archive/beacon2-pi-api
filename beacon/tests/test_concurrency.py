@@ -9,33 +9,33 @@ import requests
 
 
 # ============================================================
-# CONFIGURACIÓN
+# CONFIGURATION
 # ============================================================
 
 BASE_URL = "http://localhost:5050/api/individuals"
 
-# Número total de peticiones
+# Total number of requests
 TOTAL_REQUESTS = 30
 
-# Número máximo de workers simultáneos
+# Maximum number of concurrent workers
 MAX_WORKERS = 30
 
-# Timeout de cada petición
+# Timeout for each request
 TIMEOUT = 60
 
-# limit=0 => pedir todos los documentos
+# limit=0 => request all documents
 LIMIT = 0
 
-# Directorio donde se guardarán las respuestas
+# Directory where responses will be saved
 OUTPUT_DIR = "beacon_test_results"
 
-# Margen entre el inicio de una petición y la siguiente
-# Las peticiones siguen siendo concurrentes.
+# Delay between the start of one request and the next
+# Requests still run concurrently.
 REQUEST_START_MARGIN = 0
 
 
 # ============================================================
-# FILTROS
+# FILTERS
 # ============================================================
 
 FILTERS = [
@@ -46,7 +46,7 @@ FILTERS = [
 
 
 # ============================================================
-# PREPARACIÓN
+# PREPARATION
 # ============================================================
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -54,18 +54,18 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 def safe_filename(value):
     """
-    Convierte un filtro en un nombre de fichero seguro.
+    Converts a filter into a safe filename.
     """
     return value.replace(":", "_").replace("/", "_").replace("\\", "_")
 
 
 def find_all_ids(obj):
     """
-    Recorre recursivamente todo el JSON y devuelve todos los valores
-    encontrados en campos llamados 'id'.
+    Recursively traverses the entire JSON object and returns all values
+    found in fields named 'id'.
 
-    Sirve para comprobar si el filtro aparece en cualquier parte
-    del documento.
+    This is used to check whether the filter appears anywhere
+    in the document.
     """
     ids = []
 
@@ -85,7 +85,7 @@ def find_all_ids(obj):
 
 def extract_documents(data):
     """
-    Extrae los documentos de:
+    Extracts the documents from:
 
     response.resultSets[*].results
     """
@@ -113,7 +113,7 @@ def extract_documents(data):
 
 def get_received_filters(data):
     """
-    Extrae el filtro que Beacon dice haber recibido:
+    Extracts the filter that Beacon reports having received:
 
     meta.receivedRequestSummary.filters
     """
@@ -137,7 +137,7 @@ def get_received_filters(data):
 
 def get_response_count(data):
     """
-    Obtiene responseSummary.numTotalResults.
+    Gets responseSummary.numTotalResults.
     """
 
     try:
@@ -151,15 +151,15 @@ def get_response_count(data):
 
 
 # ============================================================
-# UNA PETICIÓN
+# ONE REQUEST
 # ============================================================
 
 def execute_request(request_number, filter_value):
     """
-    Ejecuta UNA petición.
+    Executes ONE request.
 
-    Es importante que filter_value sea un argumento local de esta
-    función. De esta forma cada thread conserva su propio filtro.
+    It is important that filter_value is a local argument of this
+    function. This way, each thread retains its own filter.
     """
 
     request_id = f"REQ-{request_number:03d}"
@@ -167,10 +167,10 @@ def execute_request(request_number, filter_value):
     start_time = time.perf_counter()
 
     # --------------------------------------------------------
-    # IMPORTANTE:
+    # IMPORTANT:
     #
-    # Cada request construye sus propios parámetros.
-    # No se utiliza ninguna variable global para el filtro.
+    # Each request builds its own parameters.
+    # No global variable is used for the filter.
     # --------------------------------------------------------
 
     params = {
@@ -208,14 +208,14 @@ def execute_request(request_number, filter_value):
         result["elapsed_seconds"] = round(elapsed, 3)
 
         # ----------------------------------------------------
-        # ERROR HTTP
+        # HTTP ERROR
         # ----------------------------------------------------
 
         if response.status_code != 200:
 
             result["status"] = "HTTP_ERROR"
 
-            # Guardamos también el cuerpo aunque sea un error
+            # Save the response body even if the request returns an error
             try:
                 data = response.json()
             except Exception:
@@ -240,7 +240,7 @@ def execute_request(request_number, filter_value):
                 return result
 
             # ------------------------------------------------
-            # FILTROS QUE BEACON DICE HABER RECIBIDO
+            # FILTERS QUE BEACON DICE HABER RECIBIDO
             # ------------------------------------------------
 
             received_filters = get_received_filters(data)
@@ -248,7 +248,7 @@ def execute_request(request_number, filter_value):
             result["received_filters"] = received_filters
 
             # ------------------------------------------------
-            # DOCUMENTOS
+            # DOCUMENTS
             # ------------------------------------------------
 
             documents = extract_documents(data)
@@ -256,7 +256,7 @@ def execute_request(request_number, filter_value):
             result["documents_count"] = len(documents)
 
             # ------------------------------------------------
-            # COMPROBAR QUE BEACON RECIBIÓ EL FILTRO CORRECTO
+            # CHECK THAT BEACON RECEIVED THE CORRECT FILTER
             # ------------------------------------------------
 
             received_filter_ok = (
@@ -264,9 +264,9 @@ def execute_request(request_number, filter_value):
             )
 
             # ------------------------------------------------
-            # COMPROBAR CADA DOCUMENTO
+            # CHECK EACH DOCUMENT
             #
-            # El filtro debe aparecer en algún campo "id"
+            # The filter must appear in an "id" field
             # del documento.
             # ------------------------------------------------
 
@@ -299,7 +299,7 @@ def execute_request(request_number, filter_value):
             )
 
             # ------------------------------------------------
-            # DETERMINAR RESULTADO
+            # DETERMINE THE RESULT
             # ------------------------------------------------
 
             if not received_filter_ok:
@@ -319,10 +319,10 @@ def execute_request(request_number, filter_value):
                 result["status"] = "OK"
 
         # ----------------------------------------------------
-        # GUARDAR RESPUESTA
+        # SAVE RESPONSE
         #
-        # El nombre usa filter_value LOCAL de esta petición.
-        # No se obtiene de otra request.
+        # The filename uses this request's LOCAL filter_value.
+        # It is not taken from another request.
         # ----------------------------------------------------
 
         filename = (
@@ -386,7 +386,7 @@ def execute_request(request_number, filter_value):
 
 
 # ============================================================
-# CREAR PETICIONES
+# CREATE REQUESTS
 # ============================================================
 
 def build_requests():
@@ -395,7 +395,7 @@ def build_requests():
 
     for i in range(1, TOTAL_REQUESTS + 1):
 
-        # Repetimos los filtros en orden:
+        # Repeat the filters in order:
         #
         # REQ-001 -> NCIT:C16576
         # REQ-002 -> ECO:0006017
@@ -441,7 +441,7 @@ def main():
     start_total = time.perf_counter()
 
     # --------------------------------------------------------
-    # EJECUCIÓN CONCURRENTE
+    # CONCURRENT EXECUTION
     # --------------------------------------------------------
 
     with ThreadPoolExecutor(
@@ -456,19 +456,19 @@ def main():
         ) in enumerate(requests_to_run):
 
             # ------------------------------------------------
-            # IMPORTANTE:
+            # IMPORTANT:
             #
-            # Cada petición se somete al executor y esperamos
-            # 0.5 segundos ANTES de iniciar/someter la siguiente.
+            # Each request is submitted to the executor, and we wait
+            # 0.5 seconds BEFORE starting/submitting the next one.
             #
-            # Esto significa:
+            # This means:
             #
             # REQ-001 -> t=0.0s
             # REQ-002 -> t=0.5s
             # REQ-003 -> t=1.0s
             # REQ-004 -> t=1.5s
             #
-            # Las peticiones continúan ejecutándose en paralelo.
+            # Requests continue running in parallel.
             # ------------------------------------------------
 
             future = executor.submit(
@@ -483,7 +483,7 @@ def main():
                 time.sleep(REQUEST_START_MARGIN)
 
         # ----------------------------------------------------
-        # RECIBIR RESULTADOS A MEDIDA QUE TERMINAN
+        # RECEIVE RESULTS AS THEY COMPLETE
         # ----------------------------------------------------
 
         for future in as_completed(futures):
@@ -493,7 +493,7 @@ def main():
             all_results.append(result)
 
             # ------------------------------------------------
-            # Mostrar inmediatamente el resultado
+            # Display the result immediately
             # ------------------------------------------------
 
             request_id = result["request_id"]
@@ -529,7 +529,7 @@ def main():
     )
 
     # ========================================================
-    # ORDENAR RESULTADOS
+    # SORT RESULTS
     # ========================================================
 
     all_results.sort(
@@ -537,7 +537,7 @@ def main():
     )
 
     # ========================================================
-    # GUARDAR RESUMEN
+    # SAVE SUMMARY
     # ========================================================
 
     summary_file = os.path.join(
@@ -573,7 +573,7 @@ def main():
         )
 
     # ========================================================
-    # RESUMEN FINAL
+    # FINAL SUMMARY
     # ========================================================
 
     ok = sum(
@@ -606,7 +606,7 @@ def main():
     )
 
     # ========================================================
-    # DETECCIÓN ESPECÍFICA DE RESPUESTAS CRUZADAS
+    # SPECIFIC DETECTION OF CROSSED RESPONSES
     # ========================================================
 
     cross_response_candidates = []
@@ -651,7 +651,7 @@ def main():
     print(f"Summary:            {summary_file}")
 
     # ========================================================
-    # DETALLE DE POSIBLES RESPUESTAS CRUZADAS
+    # DETAILS OF POSSIBLE CROSSED RESPONSES
     # ========================================================
 
     if cross_response_candidates:
@@ -670,7 +670,7 @@ def main():
             )
 
     # ========================================================
-    # DETALLE DE DOCUMENTOS INCORRECTOS
+    # DETAILS OF INCORRECT DOCUMENTS
     # ========================================================
 
     failing_documents = []
@@ -703,7 +703,7 @@ def main():
     print("=" * 78)
 
     # ========================================================
-    # CÓDIGO DE SALIDA
+    # EXIT CODE
     # ========================================================
 
     if (

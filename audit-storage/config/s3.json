@@ -1,0 +1,49 @@
+
+{
+  "identities": [
+    {
+      "name": "beacon_audit_writer",
+      "credentials": [
+        {
+          "accessKey": "${AUDIT_WRITER_ACCESS_KEY}",
+          "secretKey": "${AUDIT_WRITER_SECRET_KEY}"
+        }
+      ],
+      "actions": [
+        "Read:beacon-audit-locked",
+        "Write:beacon-audit-locked",
+        "List:beacon-audit-locked",
+        "Tagging:beacon-audit-locked"
+      ]
+    },
+    {
+      "name": "beacon_audit_reader",
+      "credentials": [
+        {
+          "accessKey": "${AUDIT_READER_ACCESS_KEY}",
+          "secretKey": "${AUDIT_READER_SECRET_KEY}"
+        }
+      ],
+      "actions": [
+        "Read:beacon-audit-locked",
+        "List:beacon-audit-locked"
+      ]
+    },
+    {
+      "name": "storage_admin",
+      "credentials": [
+        {
+          "accessKey": "${STORAGE_ADMIN_ACCESS_KEY}",
+          "secretKey": "${STORAGE_ADMIN_SECRET_KEY}"
+        }
+      ],
+      "actions": [
+        "Admin",
+        "Read",
+        "Write",
+        "List",
+        "Tagging"
+      ]
+    }
+  ]
+}

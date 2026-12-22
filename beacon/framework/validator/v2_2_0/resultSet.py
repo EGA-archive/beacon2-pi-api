@@ -9,7 +9,6 @@ from beacon.utils.handovers import list_of_handovers_per_dataset
 from beacon.conf import conf_override
 from beacon.utils.modules import load_types_of_results, load_class
 
-
 def validate_count_precision(v: str) -> str:
     if isinstance(v, str) and v not in ['exact', 'imprecise', 'rounded']:
         raise ValueError(
@@ -25,6 +24,7 @@ def make_ResultsetInstance(self):
     @field_validator('countPrecision')
     def countPrecision_validator(cls, v):
         return validate_count_precision(v)
+
 
     @classmethod
     def build_response_by_dataset(cls, datasetInstance, allowed_granularity, granularity):

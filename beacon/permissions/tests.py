@@ -50,6 +50,7 @@ class TestAuthZ(unittest.TestCase):
                 # Fetch permissions for anonymous/public user
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id=None,
                     requested_datasets=[],
                     visa_datasets=[],
@@ -92,6 +93,7 @@ class TestAuthZ(unittest.TestCase):
                 # Query permission layer for authenticated user
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='3581209582102581208',
                     requested_datasets=[],
                     visa_datasets=[],
@@ -133,6 +135,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='47eff1b1-7621-4570-a0bb-01a719fba0a2',
                     requested_datasets=[],
                     visa_datasets=[],
@@ -359,6 +362,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='47eff1b1-7621-4570-a0bb-01a719fba0a2',
                     requested_datasets=['test4'],
                     visa_datasets=[],
@@ -389,6 +393,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='47eff1b1-7621-4570-a0bb-01a719fba0a2',
                     requested_datasets=['test4'],
                     visa_datasets=[],
@@ -419,6 +424,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='8718f980-47bc-4be6-9390-a01343eed37d',
                     requested_datasets=['test4'],
                     visa_datasets=[],
@@ -449,6 +455,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='testing_user',
                     requested_datasets=['test4'],
                     visa_datasets=[],
@@ -479,6 +486,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='testing_user',
                     requested_datasets=['test3'],
                     visa_datasets=[],
@@ -490,7 +498,6 @@ class TestAuthZ(unittest.TestCase):
                 for dataset in datasets:
                     assert dataset.dataset == 'test3'
                     assert dataset.granularity == 'count'
-                    print('{} security level is {}'.format(dataset.dataset,dataset.security_level), flush=True)
                     assert dataset.security_level == 'public'
                     list_datasets_names.append(dataset.dataset)
 
@@ -508,6 +515,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='8718f980-47bc-4be6-9390-a01343eed37d',
                     requested_datasets=['test3'],
                     visa_datasets=[],
@@ -537,6 +545,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='47eff1b1-7621-4570-a0bb-01a719fba0a2',
                     requested_datasets=[],
                     visa_datasets=[],
@@ -587,6 +596,7 @@ class TestAuthZ(unittest.TestCase):
 
                 datasets = await PermissionsProxy.get_permissions(
                     self=PermissionsProxy,
+                    audit_enabled=False,
                     user_id='8718f980-47bc-4be6-9390-a01343eed37d',
                     requested_datasets=[],
                     visa_datasets=[],

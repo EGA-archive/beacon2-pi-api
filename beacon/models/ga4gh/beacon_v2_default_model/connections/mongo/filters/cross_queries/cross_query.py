@@ -32,8 +32,6 @@ def get_cross_query_configs():
 
     return _CROSS_QUERY_CONFIGS
 
-
-
 @log_with_args(config.level)
 def cross_query(self, query: dict, scope: str, request_parameters: dict, dataset: str):
     client=get_client()

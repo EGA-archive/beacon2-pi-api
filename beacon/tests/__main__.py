@@ -4996,7 +4996,7 @@ class TestMain(unittest.TestCase):
                 responsedict = json.loads(responsetext)
 
                 # Validate error payload structure
-                assert responsedict["error"]["errorMessage"] == "Not found"
+                assert responsedict["error"]["errorMessage"] == "Not Found"
                 assert responsedict["error"]["errorCode"] == 404
 
             loop.run_until_complete(test_check_404_not_found_error())

@@ -122,23 +122,23 @@ services:
     networks:
       - pub
 
-  beacon-ri-tools:
-    image: ghcr.io/ega-archive/beacon2-ri-tools-v2:2.3.3
-    hostname: beacon-ri-tools
-    container_name: ri-tools
+  beacon-data-tools:
+    image: ghcr.io/ega-archive/beacon-data-tools:2.3.4
+    hostname: beacon-data-tools
+    container_name: data-tools
     networks:
       - pub
     tty: true
     volumes:
-      - ./ri-tools/output_docs:/usr/src/app/output_docs
-      - ./ri-tools/conf:/usr/src/app/conf
-      - ./ri-tools/files/vcf/files_to_read:/usr/src/app/files/vcf/files_to_read
-      - ./ri-tools/csv:/usr/src/app/csv
-      - ./ri-tools/files/updated_json:/usr/src/app/files/updated_json
-      - ./ri-tools/pipelines/default/templates:/usr/src/app/pipelines/default/templates
-      - ./ri-tools/refgen-data:/opt/refgen-data
-      - ./ri-tools/files/headers:/usr/src/app/files/headers
-      - ./ri-tools/files/deref_schemas:/usr/src/app/files/deref_schemas
+      - ./data-tools/output_docs:/usr/src/app/output_docs
+      - ./data-tools/conf:/usr/src/app/conf
+      - ./data-tools/files/vcf/files_to_read:/usr/src/app/files/vcf/files_to_read
+      - ./data-tools/csv:/usr/src/app/csv
+      - ./data-tools/files/updated_json:/usr/src/app/files/updated_json
+      - ./data-tools/pipelines/default/templates:/usr/src/app/pipelines/default/templates
+      - ./data-tools/refgen-data:/opt/refgen-data
+      - ./data-tools/files/headers:/usr/src/app/files/headers
+      - ./data-tools/files/deref_schemas:/usr/src/app/files/deref_schemas
 
   phenopackets-to-BFF:
     image: ghcr.io/ega-archive/phenopackets-to-bff:latest
@@ -146,7 +146,7 @@ services:
     hostname: phenopackets-to-BFF
     container_name: phenopackets-to-BFF
     volumes:
-      - ./ri-tools/phenopackets-to-BFF/:/usr/src/app/examples
+      - ./data-tools/phenopackets-to-BFF/:/usr/src/app/examples
     networks:
       - pub
 
@@ -182,3 +182,58 @@ services:
 
     networks:
       - pub
+
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    container_name: rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"   # AMQP
+      - "15672:15672" # Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: audit_user
+      RABBITMQ_DEFAULT_PASS: audit_password
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pub
+
+  beacon-auditing-consumer:
+    restart: on-failure
+    build:
+      context: .
+    container_name: beacon-auditing-consumer
+    entrypoint: ['python', '-m', 'beacon.auditing.consumer']
+    depends_on:
+      - rabbitmq
+      - db
+    environment:
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      AUDIT_STORAGE_ENDPOINT: ${AUDIT_STORAGE_ENDPOINT}
+      AUDIT_STORAGE_BUCKET: ${AUDIT_STORAGE_BUCKET}
+      AUDIT_STORAGE_ACCESS_KEY: ${AUDIT_STORAGE_ACCESS_KEY}
+      AUDIT_STORAGE_SECRET_KEY: ${AUDIT_STORAGE_SECRET_KEY}
+    networks:
+      - pub
+
+  file-monitor:
+    build:
+      context: .
+    command: python -m beacon.auditing.file_monitor
+    environment:
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    volumes:
+      - ./beacon/auditing/permanent_files:/var/lib/permanent_files
+      - ./beacon/conf:/beacon/conf:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - pub
+    restart: unless-stopped
+
+volumes:
+  rabbitmq_data:

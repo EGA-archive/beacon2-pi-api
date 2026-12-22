@@ -3,6 +3,7 @@ from beacon.exceptions.exceptions import NoPermissionsAvailable
 from beacon.response.classes import SingleDatasetResponse
 from beacon.permissions.utils import return_found_granularity_in_exceptions, return_granularity_and_exceptions
 from beacon.conf.conf_override import config
+from beacon.auditing.decorators.audit_authorization import audit_authorization
 
 class Permissions():
     """Base class, just to agree on the interface."""
@@ -22,8 +23,9 @@ class Permissions():
 class DummyPermissions(Permissions):
     async def initialize(self):
         pass
-    
-    async def get_permissions(self, user_id, requested_datasets=None, testMode=False, entry_type_id=None, visa_datasets=None):
+
+    @audit_authorization
+    async def get_permissions(self, user_id, requested_datasets=None, testMode=False, entry_type_id=None, visa_datasets=None, audit_enabled=False):
         # Initialize the list of datasets that will be returned depending on the permissions.
         datasets = []
         try:
@@ -38,6 +40,13 @@ class DummyPermissions(Permissions):
                     if visa_dataset in datasets_permissions:
                         if 'controlled' not in datasets_permissions[visa_dataset]:
                             datasets_permissions[visa_dataset]["controlled"]={"default_entry_types_granularity": "boolean", "user-list": [{"user_id": user_id}]}
+                        else:
+                            # An operator-configured controlled tier exists: keep its granularity and add the 
+                            # visa holder to its user-list, since only listed users are granted the controlled tier.
+                            ctrl = datasets_permissions[visa_dataset]["controlled"]
+                            if ctrl.get("user-list") is None:
+                                ctrl["user-list"] = []
+                            ctrl["user-list"].append({"user_id": user_id})
                     else:
                         datasets_permissions[visa_dataset]={"controlled": {"default_entry_types_granularity": "boolean", "user-list": [{"user_id": user_id}]}}
             if testMode == True:
