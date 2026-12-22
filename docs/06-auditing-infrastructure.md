@@ -21,7 +21,9 @@ Make sure the storage services are running and that the audit bucket has been in
 
 ### 2. Configure the auditing services
 
-From the repository root, create an `.env` file:
+To enable auditing, first change the variable **auditing_enabled** value to **True** in the `beacon/connections/mongo/conf.py` file.
+
+Then, from the repository root, create an `.env` file:
 
 ```bash
 touch .env

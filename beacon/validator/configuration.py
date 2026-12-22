@@ -426,6 +426,10 @@ def check_configuration(
                 "The alternative uri: {} for your beacon must start with https protocol.".format(uri)
             )
 
+    # Check auditing_enabled is a boolean
+    if not isinstance(conf_override.config.auditing_enabled, bool):
+        raise Exception("auditing_enabled parameter in conf.py must be boolean")
+
     # Validate dataset permissions configuration file
     try:
         with open("/beacon/permissions/datasets/datasets_permissions.yml", 'r') as pfile:
