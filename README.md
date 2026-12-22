@@ -1,5 +1,5 @@
 <p>
-  <img src="https://github.com/EGA-archive/beacon2-pi-api/blob/develop_auditing/ri-tools/files/Beacon-PI.png" alt="Beacon Data Tools" width="200">
+  <img src="https://github.com/EGA-archive/beacon2-pi-api/blob/main/data-tools/files/Beacon-PI.png" alt="Beacon Data Tools" width="200">
 </p>
 
 # Beacon Production Implementation

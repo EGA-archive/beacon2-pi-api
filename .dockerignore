@@ -5,7 +5,7 @@ beacon/connections/mongo/data/db/*
 *.json.gz
 adminui/node_modules
 *.vcf.bgz
-ri-tools/files/vcf/files_to_read/*
+data-tools/files/vcf/files_to_read/*
 *.msgpack
 *.initialized
-ri-tools/refgen-data/*
+data-tools/refgen-data/*
