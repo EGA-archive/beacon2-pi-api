@@ -1,22 +1,33 @@
-
 from dataclasses import dataclass
 
 
+# Immutable description of one semantic operation recorded by the
+# auditing system. Each instance identifies the action, its resource,
+# a human-readable explanation, and the category used for classification.
 @dataclass(frozen=True)
 class SemanticAction:
 
+    # Stable semantic identifier for the operation.
     action: str
+
+    # Resource or subsystem on which the operation acts.
     resource_type: str
+
+    # Human-readable description suitable for audit records and reports.
     description: str
+
+    # Broad category used to group or classify the operation.
     category: str
 
 
 # ---------------------------------------------------------
 # DATA RESOURCE ACTIONS
 # ---------------------------------------------------------
-
+# Maps Beacon resource endpoint names to their semantic query actions.
+# These entries classify requests for data resources as data access.
 RESOURCE_ACTIONS = {
 
+    # Analysis records.
     "analyses": SemanticAction(
         "analysis.query",
         "analysis",
@@ -24,6 +35,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Biosample records.
     "biosamples": SemanticAction(
         "biosample.query",
         "biosample",
@@ -31,6 +43,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Cohort records.
     "cohorts": SemanticAction(
         "cohort.query",
         "cohort",
@@ -38,6 +51,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Individual records.
     "individuals": SemanticAction(
         "individual.query",
         "individual",
@@ -45,6 +59,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Genomic variant records.
     "g_variants": SemanticAction(
         "genomic_variant.query",
         "genomic_variant",
@@ -52,6 +67,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Run records.
     "runs": SemanticAction(
         "run.query",
         "run",
@@ -59,6 +75,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Dataset records.
     "datasets": SemanticAction(
         "dataset.query",
         "dataset",
@@ -66,6 +83,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Patient records.
     "patients": SemanticAction(
         "patient.query",
         "patient",
@@ -73,6 +91,7 @@ RESOURCE_ACTIONS = {
         "data_access"
     ),
 
+    # Collection records.
     "collections": SemanticAction(
         "collection.query",
         "collection",
@@ -85,9 +104,11 @@ RESOURCE_ACTIONS = {
 # ---------------------------------------------------------
 # FRAMEWORK ACTIONS
 # ---------------------------------------------------------
-
+# Maps framework-level routes and metadata endpoints to the semantic
+# actions used to describe service and configuration requests.
 FRAMEWORK_ACTIONS = {
 
+    # Empty route and the "info" alias both identify service information.
     "": SemanticAction(
         "service.info",
         "service",
@@ -102,6 +123,7 @@ FRAMEWORK_ACTIONS = {
         "system"
     ),
 
+    # Lists the entry types supported by the Beacon service.
     "entry_types": SemanticAction(
         "metadata.entry_types.list",
         "metadata",
@@ -109,6 +131,7 @@ FRAMEWORK_ACTIONS = {
         "configuration"
     ),
 
+    # Alternate route name for retrieving service information.
     "service-info": SemanticAction(
         "service.info",
         "service",
@@ -116,6 +139,7 @@ FRAMEWORK_ACTIONS = {
         "system"
     ),
 
+    # Exposes the service configuration.
     "configuration": SemanticAction(
         "configuration.view",
         "configuration",
@@ -123,6 +147,7 @@ FRAMEWORK_ACTIONS = {
         "configuration"
     ),
 
+    # Exposes the Beacon map metadata.
     "map": SemanticAction(
         "metadata.map.view",
         "metadata",
@@ -130,6 +155,7 @@ FRAMEWORK_ACTIONS = {
         "configuration"
     ),
 
+    # Lists the terms available for filtering.
     "filtering_terms": SemanticAction(
         "metadata.filtering_terms.list",
         "metadata",
@@ -137,6 +163,7 @@ FRAMEWORK_ACTIONS = {
         "configuration"
     ),
 
+    # Identifies the service health-check operation.
     "health": SemanticAction(
         "system.health.check",
         "system",
@@ -149,10 +176,12 @@ FRAMEWORK_ACTIONS = {
 # ---------------------------------------------------------
 # INTERNAL SYSTEM ACTIONS
 # ---------------------------------------------------------
-
+# Defines semantic actions for internal events that may occur while
+# handling requests, accessing data, processing responses, and auditing.
 SYSTEM_ACTIONS = {
 
     # Authentication
+    # Records successful and unsuccessful authentication outcomes.
 
     "authentication.success": SemanticAction(
         "authentication.success",
@@ -169,6 +198,7 @@ SYSTEM_ACTIONS = {
     ),
 
     # Authorization
+    # Records authorization evaluation and its resulting decision.
 
     "authorization.evaluate": SemanticAction(
         "authorization.evaluate",
@@ -192,6 +222,7 @@ SYSTEM_ACTIONS = {
     ),
 
     # Query budget
+    # Describes evaluation of query budgets and whether a query is accepted.
 
     "budget.evaluate": SemanticAction(
         "budget.evaluate",
@@ -215,6 +246,7 @@ SYSTEM_ACTIONS = {
     ),
 
     # Database
+    # Describes database connection selection, health checks, and operations.
 
     "database.connection.select": SemanticAction(
         "database.connection.select",
@@ -238,6 +270,7 @@ SYSTEM_ACTIONS = {
     ),
 
     # Response processing
+    # Identifies validation and serialization steps performed on responses.
 
     "response.validate": SemanticAction(
         "response.validate",
@@ -254,6 +287,7 @@ SYSTEM_ACTIONS = {
     ),
 
     # Audit processing
+    # Identifies persistence and integrity verification of audit records.
 
     "audit.persist": SemanticAction(
         "audit.persist",
