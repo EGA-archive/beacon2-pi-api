@@ -11,7 +11,7 @@ from beacon.auditing import consumer
 
 
 class FakeMessage:
-
+    # Create a fake class to generate the attributes for a message acknowledged or not to rabbitMQ
     def __init__(self, body):
         self.body = body
         self.ack = AsyncMock()
@@ -19,7 +19,7 @@ class FakeMessage:
 
 
 class FakeCollection:
-
+    # Create a fake class for a mongoDB fake update
     def __init__(self, fail_update=False):
         self.fail_update = fail_update
         self.update_calls = []
@@ -33,13 +33,13 @@ class FakeCollection:
 
 
 class FakeS3:
-
+    # Create a fake class for a simple service storage update
     def __init__(self, fail_upload=False):
         self.fail_upload = fail_upload
         self.put_calls = []
 
     def head_object(self, **kwargs):
-
+        # Generate the s3 object in case of an object not found
         raise ClientError(
             {
                 "Error": {
@@ -54,9 +54,9 @@ class FakeS3:
         )
 
     def put_object(self, **kwargs):
-
+        # Create the put method for uploading a new s3 object
         self.put_calls.append(kwargs)
-
+        # Generate the s3 object in case of an access denied
         if self.fail_upload:
             raise ClientError(
                 {
@@ -70,14 +70,14 @@ class FakeS3:
                 },
                 "PutObject",
             )
-
+        # Generate a successful fake object
         return {
             "VersionId": "version-001"
         }
 
 
 def make_event():
-
+    # Create a fake event for the auditing object
     return {
         "audit_id": "event-001",
         "event_type": "api.request",
@@ -89,7 +89,7 @@ def make_event():
 
 
 def make_message(event=None):
-
+    # Create the envelope to be sent to rabbitMQ
     if event is None:
         event = make_event()
 
@@ -105,13 +105,13 @@ def make_message(event=None):
 class AuditConsumerProcessingTests(
     unittest.IsolatedAsyncioTestCase
 ):
-
+    # Creation of the class for the unit test of th udit consumer
     def setUp(self):
-
+        # Initialize mongoDB and s3 objects and the event to send to rabbitMQ
         self.collection = FakeCollection()
         self.s3 = FakeS3()
         self.event = make_event()
-
+        # Initialize the chain hash for the event
         self.chained_event = {
             **self.event,
             "integrity": {
@@ -119,7 +119,7 @@ class AuditConsumerProcessingTests(
                 "previous_record_hash": None,
             },
         }
-
+        # Generate the metadata for the auditing object to be sent to be stored
         self.archive_metadata = {
             "archive_id": "event-001",
             "archive_key": "audit/ev/event-001.json",
@@ -128,12 +128,14 @@ class AuditConsumerProcessingTests(
             "archive_status": "archived",
         }
 
+        # Generate a fake consumer object to prepare the record sending
         self.prepare_patcher = patch.object(
             consumer,
             "prepare_chained_record",
             return_value=(self.chained_event, 1),
         )
 
+        # Add the archive metadata to the object
         self.archive_patcher = patch.object(
             consumer,
             "archive_event",
@@ -142,42 +144,46 @@ class AuditConsumerProcessingTests(
             ),
         )
 
+        # Generate a sleep fake object for the consumer to send
         self.sleep_patcher = patch.object(
             consumer.asyncio,
             "sleep",
             new=AsyncMock(),
         )
 
+        # Initialize attributes for the objects creted
         self.prepare_mock = self.prepare_patcher.start()
         self.archive_mock = self.archive_patcher.start()
         self.sleep_mock = self.sleep_patcher.start()
 
+        # Restart the three attributes
         self.addCleanup(self.prepare_patcher.stop)
         self.addCleanup(self.archive_patcher.stop)
         self.addCleanup(self.sleep_patcher.stop)
 
     async def test_successful_processing_acknowledges_message(self):
-
+        # Generate a fakse message with the event created previously
         message = make_message(self.event)
-
+        # Start processing the message by the consumer
         await consumer.process_message(
             message,
             self.collection,
             self.s3,
         )
-
+        # Generete messages in case rabbitMQ acknowledged them or not
         message.ack.assert_awaited_once()
         message.nack.assert_not_awaited()
-
+        # Generate mock attributes for the objects to only be called once
         self.prepare_mock.assert_called_once()
         self.archive_mock.assert_awaited_once()
-
+        # Make clear that the object was only inserted once in mongoDB
         self.assertEqual(
             len(self.collection.update_calls),
             1,
         )
 
     async def test_invalid_json_rejects_message(self):
+        # Create the test to make sure that a check and message is generated after the audit JSON object is invalid
 
         message = FakeMessage(b"{invalid-json")
 
@@ -197,6 +203,7 @@ class AuditConsumerProcessingTests(
         self.archive_mock.assert_not_awaited()
 
     async def test_missing_audit_id_rejects_message(self):
+        # Create the test to make sure the auditing object is not missing the audit id
 
         message = make_message({
             "event_type": "api.request"
@@ -217,7 +224,7 @@ class AuditConsumerProcessingTests(
         self.prepare_mock.assert_not_called()
 
     async def test_invalid_api_hash_rejects_message(self):
-
+        # Create the test to make sure the API checks that a hash hasn't been generated properly
         self.prepare_mock.side_effect = ValueError(
             "Invalid API audit record hash"
         )
@@ -239,7 +246,7 @@ class AuditConsumerProcessingTests(
         self.archive_mock.assert_not_awaited()
 
     async def test_archive_failure_rejects_message(self):
-
+        # Create the test to make sure the s3 archive informs correctly after processing of object fails
         self.archive_mock.side_effect = RuntimeError(
             "SeaweedFS unavailable"
         )
@@ -264,7 +271,7 @@ class AuditConsumerProcessingTests(
         )
 
     async def test_mongodb_update_failure_rejects_message(self):
-
+        # Create the test to make sure the mongoDB informs correctly after processing of event record fails
         self.collection.fail_update = True
 
         message = make_message(self.event)
@@ -284,7 +291,7 @@ class AuditConsumerProcessingTests(
         self.archive_mock.assert_awaited_once()
 
     async def test_mongodb_receives_archive_metadata(self):
-
+        # Create the test to make sure the mongoDB events can be updated with the archive metadata once the object is archived in s3
         message = make_message(self.event)
 
         await consumer.process_message(
@@ -331,7 +338,7 @@ class AuditConsumerProcessingTests(
 
 
 class RecoverableS3:
-
+    # Generate a class to make sure that the inserted documents in a s3 archive can be updated
     def __init__(self):
         self.object_metadata = None
         self.put_calls = []
@@ -369,7 +376,7 @@ class RecoverableS3:
 
 
 class RecoverableCollection:
-
+    # Generate a class to make sure that the inserted documents in a mongoDB collection can be updated
     def __init__(self):
         self.update_attempts = 0
         self.documents = []
