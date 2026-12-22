@@ -63,11 +63,9 @@ def get_count(self, collection: Collection, query: dict) -> int:
     if not query:
         return collection.estimated_document_count()
     else:
-        print({"id": str(query), "collection": str(collection.name)}, flush=True)
         counts=counts_.find({"id": str(query), "collection": str(collection.name)})
         try:
             counts=list(counts)
-            print(counts, flush=True)
             if counts == []:
                 total_counts=collection.count_documents(query)
                 insert_dict={}
