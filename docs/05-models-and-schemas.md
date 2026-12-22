@@ -277,7 +277,7 @@ docker compose restart beaconprod
 
 Now state checks are available through `/health` endpoint. The implemented checks and their flow are the ones that are shown in the diagram below:
 
-![Auth Flow](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/authflow.png)
+![Auth Flow](https://github.com/EGA-archive/beacon-production-prototype/blob/main/data-tools/files/authflow.png)
 
 ## Alternative Schemas
 

@@ -9,13 +9,13 @@ The auditing infrastructure consists of four main components:
 - **API Audit Consumer:** Processes API audit events, maintains the integrity hash chain, stores searchable audit metadata in MongoDB, and archives audit records in S3 storage.
 - **File Monitor:** Monitors selected configuration files for changes and publishes corresponding audit events to RabbitMQ.
 
-![Audit schema](https://github.com/EGA-archive/beacon-production-prototype/blob/develop_auditing/ri-tools/files/Audit_schema.png)
+![Audit schema](https://github.com/EGA-archive/beacon-production-prototype/blob/main/data-tools/files/Audit_schema.png)
 
 ### 1. Deploy S3-compatible storage
 
 First, deploy the S3-compatible storage infrastructure by following the instructions in the dedicated deployment guide:
 
-[S3 Storage and Immutable Audit Archiving](https://github.com/EGA-archive/beacon2-pi-api/tree/develop_auditing/audit-storage/README.md)
+[S3 Storage and Immutable Audit Archiving](https://github.com/EGA-archive/beacon2-pi-api/tree/main/audit-storage/README.md)
 
 Make sure the storage services are running and that the audit bucket has been initialized with the required Object Lock and retention configuration.
 

@@ -4,7 +4,7 @@ You should have installed:
 
 - [Docker](https://docs.docker.com/engine/install/)
 - [Docker Compose](https://docs.docker.com/compose/install/)
-- Data from [RI TOOLS](https://github.com/EGA-archive/beacon2-ri-tools-v2). Please, bear in mind that the datasetId for your records must match the id for the dataset in the /datasets entry type. 
+- Data from [Beacon Data Tools](https://github.com/EGA-archive/beacon-data-tools). Please, bear in mind that the datasetId for your records must match the id for the dataset in the /datasets entry type. 
 
 ## Light up the database and the Beacon
 
@@ -146,7 +146,7 @@ docker compose up -d --build admin-ui
 
 | Service | Purpose | Notes |
 |---|---|---|
-| `beacon-ri-tools` | GA4GH Beacon RI data-preparation and validation tools | Uses the published `beacon2-ri-tools-v2` image and mounts the local input, configuration, output, and reference-data directories. |
+| `beacon-data-tools` | GA4GH Beacon RI data-preparation and validation tools | Uses the published `beacon2-data-tools-v2` image and mounts the local input, configuration, output, and reference-data directories. |
 | `phenopackets-to-BFF` | Phenopackets-to-BFF conversion service | Uses the published EGA image and mounts the local examples directory. |
 | `templateUI` | Beacon template user interface | Exposes the UI on port `3000` and mounts its configuration directory read-only. |
 

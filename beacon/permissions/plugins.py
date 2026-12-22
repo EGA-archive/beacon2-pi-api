@@ -25,7 +25,7 @@ class DummyPermissions(Permissions):
         pass
 
     @audit_authorization
-    async def get_permissions(self, user_id, requested_datasets=None, testMode=False, entry_type_id=None, visa_datasets=None):
+    async def get_permissions(self, user_id, requested_datasets=None, testMode=False, entry_type_id=None, visa_datasets=None, audit_enabled=False):
         # Initialize the list of datasets that will be returned depending on the permissions.
         datasets = []
         try:

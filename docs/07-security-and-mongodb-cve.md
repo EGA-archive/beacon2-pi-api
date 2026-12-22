@@ -14,8 +14,8 @@ Then build the beaconprod conainer and execute the next command:
 docker exec -it beaconprod python beacon/mongobleed-exploit-CVE-2025-14847-main/exploit/mongobleed.py --host mongoprod
 ```
 If the message is something like: 
-![MongoDB no vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/mongobleed_ok.png)
+![MongoDB no vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/data-tools/files/mongobleed_ok.png)
 Then it means the instance is safe.
 Otherwise, you would get a message like:
-![MongoDB vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/ri-tools/files/mongobleed_vuln.png)
+![MongoDB vulnerabilities](https://github.com/EGA-archive/beacon-production-prototype/blob/main/data-tools/files/mongobleed_vuln.png)
 
