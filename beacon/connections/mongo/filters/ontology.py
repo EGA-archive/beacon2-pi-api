@@ -8,7 +8,6 @@ from beacon.utils.modules import get_all_modules_connections_script
 from beacon.connections.mongo import conf as mongo_conf
 from beacon.exceptions.exceptions import InvalidRequest
 
-
 @lru_cache(maxsize=32)
 def get_cached_cross_query_modules():
     """Cache cross-query module discovery across requests."""
@@ -18,7 +17,6 @@ def get_cached_cross_query_modules():
             "mongo",
         )
     )
-
 
 def apply_ontology_filter(
     self,

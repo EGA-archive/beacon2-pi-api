@@ -182,3 +182,58 @@ services:
 
     networks:
       - pub
+
+  rabbitmq:
+    image: rabbitmq:4.2-management
+    container_name: rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"   # AMQP
+      - "15672:15672" # Management UI
+    environment:
+      RABBITMQ_DEFAULT_USER: audit_user
+      RABBITMQ_DEFAULT_PASS: audit_password
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pub
+
+  beacon-auditing-consumer:
+    restart: on-failure
+    build:
+      context: .
+    container_name: beacon-auditing-consumer
+    entrypoint: ['python', '-m', 'beacon.auditing.consumer']
+    depends_on:
+      - rabbitmq
+      - db
+    environment:
+      RABBITMQ_URL: ${RABBITMQ_URL}
+      AUDIT_STORAGE_ENDPOINT: ${AUDIT_STORAGE_ENDPOINT}
+      AUDIT_STORAGE_BUCKET: ${AUDIT_STORAGE_BUCKET}
+      AUDIT_STORAGE_ACCESS_KEY: ${AUDIT_STORAGE_ACCESS_KEY}
+      AUDIT_STORAGE_SECRET_KEY: ${AUDIT_STORAGE_SECRET_KEY}
+    networks:
+      - pub
+
+  file-monitor:
+    build:
+      context: .
+    command: python -m beacon.auditing.file_monitor
+    environment:
+      RABBITMQ_URL: ${RABBITMQ_URL}
+    volumes:
+      - ./beacon/auditing/permanent_files:/var/lib/permanent_files
+      - ./beacon/conf:/beacon/conf:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - pub
+    restart: unless-stopped
+
+volumes:
+  rabbitmq_data:

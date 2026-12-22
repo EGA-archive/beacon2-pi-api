@@ -75,3 +75,6 @@ round_to_hundreds=False # If true, the rounding will be done to the immediate s
 
 # Performance
 max_num_of_concurrent_threads=32 # the max num of workers of the CPU assigned to the API query processing
+
+# Auditing
+auditing_enabled=False

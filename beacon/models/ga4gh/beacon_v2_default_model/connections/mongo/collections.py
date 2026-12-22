@@ -7,7 +7,9 @@ from beacon.models.ga4gh.beacon_v2_default_model.connections.mongo.filters.reque
 from beacon.connections.mongo import conf as mongo_conf
 from beacon.connections.mongo.client import get_client
 from beacon.response.classes import CollectionsResponse
+from beacon.auditing.decorators.audit_database import audit_database
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_datasets(self):
     client=get_client()
@@ -17,6 +19,7 @@ def get_datasets(self):
     query = datasets.find(query)
     return query
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_full_datasets(self):
     client=get_client()
@@ -46,6 +49,7 @@ def get_full_datasets(self):
     count = len(response_converted)
     return CollectionsResponse(docs=response_converted, count=count)
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_list_of_datasets(self):
     # Get all the datasets to be returned in response and put them in a list.
@@ -53,6 +57,7 @@ def get_list_of_datasets(self):
     beacon_datasets = [ r for r in datasets ]
     return beacon_datasets
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_dataset_with_id(self):
     client=get_client()
@@ -80,7 +85,7 @@ def get_dataset_with_id(self):
             )
     return CollectionsResponse(docs=response_converted, count=count)
 
-
+@audit_database
 @log_with_args_mongo(config.level)
 def get_cohorts(self):
     client=get_client()
@@ -112,6 +117,7 @@ def get_cohorts(self):
     )
     return CollectionsResponse(docs=response_converted, count=count)
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_cohort_with_id(self):
     client=get_client()
@@ -135,6 +141,7 @@ def get_cohort_with_id(self):
     )
     return CollectionsResponse(docs=response_converted, count=count)
 
+@audit_database
 @log_with_args_mongo(config.level)
 def get_cross_collections(self):
     client=get_client()

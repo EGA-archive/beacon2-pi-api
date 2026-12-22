@@ -1,0 +1,101 @@
+
+services:
+  master:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweed-master
+    command: >
+      master
+      -ip=master
+      -ip.bind=0.0.0.0
+      -mdir=/data
+    volumes:
+      - ./data/master:/data
+    networks:
+      - seaweed
+    restart: unless-stopped
+
+  volume:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweed-volume
+    command: >
+      volume
+      -ip=volume
+      -ip.bind=0.0.0.0
+      -port=8080
+      -dir=/data
+      -max=100
+      -mserver=master:9333
+    volumes:
+      - ./data/volume:/data
+    depends_on:
+      - master
+    networks:
+      - seaweed
+    restart: unless-stopped
+
+  filer:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweed-filer
+    command: >
+      filer
+      -ip=filer
+      -ip.bind=0.0.0.0
+      -master=master:9333
+    volumes:
+      - ./data/filer:/data
+    depends_on:
+      - master
+      - volume
+    networks:
+      - seaweed
+    restart: unless-stopped
+
+  s3:
+    image: chrislusf/seaweedfs:latest
+    container_name: seaweed-s3
+    command: >
+      s3
+      -filer=filer:8888
+      -ip.bind=0.0.0.0
+      -port=8333
+      -config=/etc/seaweedfs/s3.json
+    ports:
+      - "8333:8333"
+    environment:
+      AUDIT_WRITER_ACCESS_KEY: ${AUDIT_WRITER_ACCESS_KEY}
+      AUDIT_WRITER_SECRET_KEY: ${AUDIT_WRITER_SECRET_KEY}
+      AUDIT_READER_ACCESS_KEY: ${AUDIT_READER_ACCESS_KEY}
+      AUDIT_READER_SECRET_KEY: ${AUDIT_READER_SECRET_KEY}
+      STORAGE_ADMIN_ACCESS_KEY: ${STORAGE_ADMIN_ACCESS_KEY}
+      STORAGE_ADMIN_SECRET_KEY: ${STORAGE_ADMIN_SECRET_KEY}
+    volumes:
+      - ./config/s3.json:/etc/seaweedfs/s3.json:ro
+    depends_on:
+      - filer
+    networks:
+      - seaweed
+    restart: unless-stopped
+
+  bucket-init:
+    image: python:3.12-slim
+    container_name: seaweed-bucket-init
+    restart: "no"
+    environment:
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      AUDIT_STORAGE_BUCKET: beacon-audit-locked
+      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS}
+      STORAGE_ADMIN_ACCESS_KEY: ${STORAGE_ADMIN_ACCESS_KEY}
+      STORAGE_ADMIN_SECRET_KEY: ${STORAGE_ADMIN_SECRET_KEY}
+    volumes:
+      - ./config/init_bucket.py:/init_bucket.py:ro
+    command: >
+      sh -c "pip install --no-cache-dir boto3 &&
+             python /init_bucket.py"
+    depends_on:
+      - s3
+    networks:
+      - seaweed
+
+networks:
+  seaweed:
+    driver: bridge

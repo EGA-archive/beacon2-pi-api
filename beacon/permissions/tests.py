@@ -490,7 +490,6 @@ class TestAuthZ(unittest.TestCase):
                 for dataset in datasets:
                     assert dataset.dataset == 'test3'
                     assert dataset.granularity == 'count'
-                    print('{} security level is {}'.format(dataset.dataset,dataset.security_level), flush=True)
                     assert dataset.security_level == 'public'
                     list_datasets_names.append(dataset.dataset)
 

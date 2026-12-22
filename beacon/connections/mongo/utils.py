@@ -23,7 +23,6 @@ def query_patientId(self, query: dict, document_id) -> dict:
     query["patientId"] = document_id
     return query
 
-
 @log_with_args_mongo(config.level)
 def join_query(
     self,
@@ -64,7 +63,7 @@ def get_count(self, collection: Collection, query: dict) -> int:
     if not query:
         return collection.estimated_document_count()
     else:
-        counts=counts_.find({"id": str(query), "collection": str(collection)})
+        counts=counts_.find({"id": str(query), "collection": str(collection.name)})
         try:
             counts=list(counts)
             if counts == []:
@@ -72,7 +71,7 @@ def get_count(self, collection: Collection, query: dict) -> int:
                 insert_dict={}
                 insert_dict['id']=str(query)
                 insert_dict['num_results']=total_counts
-                insert_dict['collection']=str(collection)
+                insert_dict['collection']=str(collection.name)
                 insert_total=counts_.insert_one(insert_dict)
             else:
                 total_counts=counts[0]["num_results"]

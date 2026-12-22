@@ -17,7 +17,6 @@ import math
 from beacon.utils.handovers import list_of_handovers_per_dataset
 from beacon.utils.modules import load_types_of_results, load_class
 
-
 def validate_count_precision(v: str) -> str:
     if isinstance(v, str) and v not in ['exact', 'imprecise', 'rounded']:
         raise ValueError(
