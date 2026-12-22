@@ -48,6 +48,8 @@ def audit_database(func):
 
         @wraps(func)
         async def async_wrapper(self, *args, **kwargs):
+            if not self.audit_enabled:
+                return await func(self, *args, **kwargs)
 
             audit = getattr(self, "audit", None)
 
@@ -68,6 +70,9 @@ def audit_database(func):
 
     @wraps(func)
     def sync_wrapper(self, *args, **kwargs):
+
+        if not self.audit_enabled:
+            return func(self, *args, **kwargs)
 
         audit = getattr(self, "audit", None)
 

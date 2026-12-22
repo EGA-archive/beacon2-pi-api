@@ -30,7 +30,12 @@ class EndpointView(web.View, CorsViewMixin):
         self.LOG=self.request.app['logger']
         self._id=None
         self._id = generate_txid(self)
-        self.audit = request.get("audit")
+        if config.auditing_enabled == True:
+            self.audit_enabled = True
+        else:
+            self.audit_enabled = False
+        if self.audit_enabled == True:
+            self.audit = request.get("audit")
 
     @log_with_args(config.level)
     @audit_trace

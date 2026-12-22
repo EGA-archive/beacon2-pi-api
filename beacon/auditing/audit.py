@@ -53,6 +53,8 @@ def audit_trace(func):
         *args,
         **kwargs,
     ):
+        if not self.audit_enabled:
+            return await func(self, *args, **kwargs)
 
         audit = await AuditContext.from_handler(
             self,

@@ -13,6 +13,8 @@ def audit_budget(func):
 
     @wraps(func)
     def wrapper(self, user_id, *args, **kwargs):
+        if not self.audit_enabled:
+            return func(self, user_id, *args, **kwargs)
 
         enabled = (
             config.query_budget_per_user

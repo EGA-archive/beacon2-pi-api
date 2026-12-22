@@ -35,6 +35,8 @@ def audit_authorization(func):
 
     @wraps(func)
     async def wrapper(self, *args, **kwargs):
+        if not self.audit_enabled:
+            return await func(self, *args, **kwargs)
 
         # Retrieve the current audit context.
         audit = current_audit.get()

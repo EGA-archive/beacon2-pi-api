@@ -32,7 +32,8 @@ def audit_authentication(func):
 
     @wraps(func)
     async def wrapper(self, *args, **kwargs):
-
+        if not self.audit_enabled:
+            return await func(self, *args, **kwargs)
         try:
             # Execute the original authentication function.
             result = await func(self, *args, **kwargs)
