@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 
+# Lifecycle state of the audited operation or request.
 class Status(Enum):
     in_progress = 'in_progress'
     completed = 'completed'
@@ -30,6 +31,7 @@ class Status(Enum):
     interrupted = 'interrupted'
 
 
+# High-level classification used to group semantic audit actions.
 class Category(Enum):
     data_access = 'data_access'
     data_modification = 'data_modification'
@@ -45,7 +47,9 @@ class Category(Enum):
     other = 'other'
 
 
+# Describes the resource affected or accessed by a semantic action.
 class Target(BaseModel):
+    # Reject fields not declared in this model to keep the schema strict.
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -62,6 +66,7 @@ class Target(BaseModel):
     )
 
 
+# Result of an individual semantic action, distinct from the overall request status.
 class Outcome(Enum):
     pending = 'pending'
     success = 'success'
@@ -71,10 +76,13 @@ class Outcome(Enum):
     not_applicable = 'not_applicable'
 
 
+# Structured description of an action performed or attempted during a request.
 class Action(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    # Require a lowercase, dot-separated semantic identifier, for example
+    # "dataset.query" or "user.role.change".
     name: constr(pattern=r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$', min_length=3) = (
         Field(
             ...,
@@ -94,6 +102,7 @@ class Action(BaseModel):
     )
 
 
+# Client network and user-agent information associated with the HTTP request.
 class Client(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -102,6 +111,7 @@ class Client(BaseModel):
     user_agent: str | None
 
 
+# Indicates whether a request body was present and records its size and optional hash.
 class Body(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -111,6 +121,7 @@ class Body(BaseModel):
     content_hash: str | None = None
 
 
+# Captures the incoming HTTP request metadata.
 class Request(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -120,6 +131,7 @@ class Request(BaseModel):
     route: str | None = None
     path_parameters: dict[str, Any]
     query_parameters: dict[str, Any]
+    # Only headers approved by the application's allowlist should be recorded.
     headers: dict[str, Any] | None = Field(
         None, description='Allowlisted headers only.'
     )
@@ -128,6 +140,7 @@ class Request(BaseModel):
     body: Body
 
 
+# Authentication result for the request identity.
 class AuthenticationStatus(Enum):
     success = 'success'
     failed = 'failed'
@@ -136,6 +149,7 @@ class AuthenticationStatus(Enum):
     unknown = 'unknown'
 
 
+# Describes whether a caller was authenticated and how the identity was established.
 class Identity(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -146,6 +160,7 @@ class Identity(BaseModel):
     authentication_status: AuthenticationStatus
 
 
+# Dataset security classification. The None enum member represents an unspecified value.
 class SecurityLevel(Enum):
     public = 'public'
     registered = 'registered'
@@ -153,6 +168,7 @@ class SecurityLevel(Enum):
     NoneType_None = None
 
 
+# Granularity requested by the caller, permitted by policy, or actually disclosed.
 class RequestedGranularity(Enum):
     record = 'record'
     count = 'count'
@@ -174,6 +190,7 @@ class EffectiveGranularity(Enum):
     NoneType_None = None
 
 
+# Records the authorization decision for one dataset, including disclosure granularity.
 class Decision(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -195,6 +212,7 @@ class Decision(BaseModel):
     reason: str
 
 
+# Aggregates the datasets requested, those authorized, and each dataset's decision.
 class Authorization(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -204,6 +222,7 @@ class Authorization(BaseModel):
     decisions: list[Decision]
 
 
+# Captures configuration values relevant to interpreting the request and response.
 class Configuration(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -219,6 +238,7 @@ class Configuration(BaseModel):
     configuration_fingerprint: str | None
 
 
+# Scope at which query-budget limits and counts are evaluated.
 class Scope(Enum):
     user = 'user'
     ip = 'ip'
@@ -226,6 +246,7 @@ class Scope(Enum):
     NoneType_None = None
 
 
+# Previous query counts tracked for the user and client IP.
 class PreviousQueryCounts(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -234,6 +255,7 @@ class PreviousQueryCounts(BaseModel):
     ip: conint(ge=0) | None
 
 
+# Result of evaluating the applicable query budget.
 class Decision1(Enum):
     allowed = 'allowed'
     rejected = 'rejected'
@@ -241,6 +263,7 @@ class Decision1(Enum):
     not_evaluated = 'not_evaluated'
 
 
+# Records whether query budgeting was enabled and how the request was evaluated.
 class Budget(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -254,10 +277,12 @@ class Budget(BaseModel):
     reason: str | None = None
 
 
+# Root model representing a database connection selection as a string value.
 class DatabaseConnection(RootModel[str]):
     root: str
 
 
+# Outcome of a database connectivity or health check.
 class Status1(Enum):
     success = 'success'
     failed = 'failed'
@@ -265,6 +290,7 @@ class Status1(Enum):
     not_attempted = 'not_attempted'
 
 
+# Timing and result details for an individual database health check.
 class DatabaseHealthCheck(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -276,6 +302,7 @@ class DatabaseHealthCheck(BaseModel):
     error_type: str | None = None
 
 
+# Execution state of a database operation recorded in the audit event.
 class Status2(Enum):
     success = 'success'
     failed = 'failed'
@@ -283,6 +310,7 @@ class Status2(Enum):
     cancelled = 'cancelled'
 
 
+# Describes a database operation and its timing, result counts, and retry information.
 class DatabaseEvent(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -299,6 +327,7 @@ class DatabaseEvent(BaseModel):
     error_type: str | None = None
 
 
+# Summarizes the HTTP response produced by the application.
 class Response(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -313,6 +342,7 @@ class Response(BaseModel):
     size_bytes: conint(ge=0) | None = None
 
 
+# Error information captured when processing fails or an operation is unsuccessful.
 class Error(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -326,6 +356,7 @@ class Error(BaseModel):
     stack_trace_reference: str | None = None
 
 
+# Runtime and deployment context for the process that handled the request.
 class Runtime(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -338,6 +369,7 @@ class Runtime(BaseModel):
     application_state: str | None = None
 
 
+# State of writing the audit record to its persistence destination.
 class PersistenceStatus(Enum):
     pending = 'pending'
     success = 'success'
@@ -345,6 +377,7 @@ class PersistenceStatus(Enum):
     partial = 'partial'
 
 
+# Integrity metadata for the current audit record and its position in a hash chain.
 class Integrity(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -354,6 +387,7 @@ class Integrity(BaseModel):
     previous_record_hash: str | None = None
 
 
+# Groups selected database connections and the operations observed during the request.
 class Database(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -362,7 +396,10 @@ class Database(BaseModel):
     operations: list[DatabaseEvent]
 
 
+# Top-level audit event model. It combines request, identity, authorization,
+# configuration, budget, database, response, runtime, and integrity information.
 class AuditModel(BaseModel):
+    # Forbid undeclared fields so serialized audit records conform to this schema.
     model_config = ConfigDict(
         extra='forbid',
     )
