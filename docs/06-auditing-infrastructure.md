@@ -39,6 +39,8 @@ AUDIT_STORAGE_BUCKET=beacon-audit-locked
 # Audit writer credentials
 AUDIT_STORAGE_ACCESS_KEY=beacon_writer_key
 AUDIT_STORAGE_SECRET_KEY=replace_with_the_writer_secret
+
+RABBITMQ_URL=amqp://audit_user:audit_password@rabbitmq:5672/
 ```
 
 **Configuration notes:**

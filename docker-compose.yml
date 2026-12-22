@@ -211,7 +211,7 @@ services:
       - rabbitmq
       - db
     environment:
-      RABBITMQ_URL: amqp://audit_user:audit_password@rabbitmq:5672/
+      RABBITMQ_URL: ${RABBITMQ_URL}
       AUDIT_STORAGE_ENDPOINT: ${AUDIT_STORAGE_ENDPOINT}
       AUDIT_STORAGE_BUCKET: ${AUDIT_STORAGE_BUCKET}
       AUDIT_STORAGE_ACCESS_KEY: ${AUDIT_STORAGE_ACCESS_KEY}
@@ -224,7 +224,7 @@ services:
       context: .
     command: python -m beacon.auditing.file_monitor
     environment:
-      RABBITMQ_URL: amqp://audit_user:audit_password@rabbitmq:5672/
+      RABBITMQ_URL: ${RABBITMQ_URL}
     volumes:
       - ./beacon/auditing/permanent_files:/var/lib/permanent_files
       - ./beacon/conf:/beacon/conf:ro
