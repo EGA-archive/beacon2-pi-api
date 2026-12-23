@@ -10,7 +10,7 @@ on:
 
   # Daily fallback at 04:00 UTC
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "* * * * *"
 
   # Manual execution
   workflow_dispatch:
