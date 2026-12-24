@@ -1,0 +1,18 @@
+
+[
+  {
+    "category": "misconfigurations",
+    "id": "AVD-DS-0002",
+    "file": "Dockerfile",
+    "pattern": "FROM node:latest",
+    "replacement": "FROM node:22"
+  },
+  {
+    "category": "secrets",
+    "id": "GENERIC_SECRET",
+    "file": "config.example.py",
+    "pattern": "API_KEY = \"REPLACE_WITH_OLD_VALUE\"",
+    "replacement": "API_KEY = os.environ.get(\"API_KEY\")",
+    "secret_remediation": true
+  }
+]
