@@ -1,0 +1,142 @@
+
+name: Trivy Automatic Remediation
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "* * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  security-events: write
+
+concurrency:
+  group: trivy-auto-remediation
+  cancel-in-progress: false
+
+jobs:
+  scan-and-remediate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: adminui/package-lock.json
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.3
+        with:
+          version: latest
+
+      - name: Install npm dependencies
+        if: hashFiles('adminui/package-lock.json') != ''
+        working-directory: adminui
+        run: npm ci
+
+      - name: Run Trivy scan
+        id: scan
+        continue-on-error: true
+        run: |
+          trivy fs . \
+            --scanners vuln,misconfig,secret \
+            --severity HIGH,CRITICAL \
+            --format json \
+            --output trivy-results.json \
+            --ignore-unfixed
+
+      - name: Apply automatic remediation rules
+        id: remediate
+        run: |
+          python scripts/trivy-remediate.py \
+            --report trivy-results.json \
+            --rules .github/security/remediation-rules.json \
+            --output security-remediation-report.md
+
+      - name: Refresh npm lockfile if changed
+        if: hashFiles('adminui/package.json') != ''
+        working-directory: adminui
+        run: |
+          if ! git diff --quiet -- package.json; then
+            npm install --package-lock-only --ignore-scripts
+          fi
+
+      - name: Verify changes
+        id: verify
+        continue-on-error: true
+        run: |
+          if [ -f adminui/package-lock.json ]; then
+            npm ci --prefix adminui
+          fi
+
+          if [ -f adminui/package.json ]; then
+            npm run --prefix adminui --if-present build
+          fi
+
+          if [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+
+          python -m compileall -q . \
+            -x '(^|/)(.git|node_modules|.venv|venv)/'
+
+      - name: Rescan after remediation
+        id: rescan
+        continue-on-error: true
+        run: |
+          trivy fs . \
+            --scanners vuln,misconfig,secret \
+            --severity HIGH,CRITICAL \
+            --format json \
+            --output trivy-after.json \
+            --ignore-unfixed
+
+      - name: Update remediation report
+        if: always()
+        run: |
+          {
+            echo ""
+            echo "## Verification"
+            echo ""
+            echo "- Build and dependency verification: ${{ steps.verify.outcome }}"
+            echo "- Post-remediation Trivy scan: ${{ steps.rescan.outcome }}"
+            echo ""
+            echo "A successful command does not guarantee that every finding is fixed."
+          } >> security-remediation-report.md
+
+      - name: Create remediation pull request
+        if: always() && hashFiles('security-remediation-report.md') != ''
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: security/trivy-auto-remediation
+          delete-branch: false
+          draft: true
+          title: "Security: automated Trivy remediation"
+          commit-message: "security: apply automated Trivy remediations"
+          body-path: security-remediation-report.md
+          add-paths: |
+            requirements.txt
+            adminui/package.json
+            adminui/package-lock.json
+            Dockerfile
+            **/Dockerfile
+            .github/workflows/**
+            .github/security/**
+            security-remediation-report.md
