@@ -1,0 +1,162 @@
+```yaml
+name: Automatic API Version Bump and Release
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: api-version-bump
+  cancel-in-progress: false
+
+jobs:
+  bump-version-and-release:
+    name: Increment API version and create release
+    if: github.event.pull_request.merged == true
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check whether this is an eligible automatic-merge PR
+        id: eligible
+        env:
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$HEAD_BRANCH" == "security/trivy-auto-remediation" ]] ||
+             [[ "$HEAD_BRANCH" == dependabot/* ]] ||
+             [[ "$HEAD_BRANCH" =~ ^codeql-autofix-alert-[0-9]+-[0-9]+$ ]]; then
+            echo "result=true" >> "$GITHUB_OUTPUT"
+            echo "Eligible security or dependency PR: $HEAD_BRANCH"
+          else
+            echo "result=false" >> "$GITHUB_OUTPUT"
+            echo "Unrelated PR: $HEAD_BRANCH. Skipping."
+          fi
+
+      - name: Checkout main
+        if: steps.eligible.outputs.result == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Increment API patch version
+        if: steps.eligible.outputs.result == 'true'
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          path = Path("beacon/conf/api_version.yml")
+          content = path.read_text(encoding="utf-8")
+
+          pattern = r"^(api_version:\s*v)(\d+)\.(\d+)\.(\d+)(\s*)$"
+          match = re.search(pattern, content, re.MULTILINE)
+
+          if not match:
+              raise SystemExit(
+                  f"Could not find a valid api_version in {path}"
+              )
+
+          major = int(match.group(2))
+          minor = int(match.group(3))
+          patch = int(match.group(4)) + 1
+
+          new_version = f"v{major}.{minor}.{patch}"
+
+          updated = re.sub(
+              pattern,
+              lambda m: (
+                  f"{m.group(1)}{major}.{minor}.{patch}{m.group(5)}"
+              ),
+              content,
+              count=1,
+              flags=re.MULTILINE,
+          )
+
+          path.write_text(updated, encoding="utf-8")
+          print(f"API version updated to {new_version}")
+          PY
+
+      - name: Commit and push version update
+        if: steps.eligible.outputs.result == 'true'
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add beacon/conf/api_version.yml
+
+          if git diff --cached --quiet; then
+            echo "No API version changes to commit."
+            exit 1
+          fi
+
+          VERSION=$(grep '^api_version:' beacon/conf/api_version.yml | awk '{print $2}')
+
+          git commit -m "chore: bump API version to $VERSION"
+          git push origin HEAD:main
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Create GitHub release and version tag
+        if: steps.eligible.outputs.result == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_TITLE="Beacon PI $VERSION"
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists. Skipping creation."
+            exit 0
+          fi
+
+          cat > release-notes.md <<EOF
+          ## Beacon PI $VERSION
+
+          This release was automatically generated following the merge of a security or dependency remediation pull request.
+
+          ### Automatic merge details
+
+          - **Release date:** $(date -u +"%Y-%m-%d")
+          - **Merged PR:** [#$PR_NUMBER: $PR_TITLE]($PR_URL)
+          - **Source branch:** \`$PR_BRANCH\`
+          - **PR author:** @$PR_AUTHOR
+          - **Merged by:** @$MERGED_BY
+
+          ### Changes performed
+
+          - The eligible pull request was merged into \`main\`.
+          - The API patch version was incremented automatically.
+          - The API version is now \`$VERSION\`.
+          - A Git tag \`$VERSION\` was created for this release.
+
+          This release records the automated security or dependency update associated with the merged pull request.
+          EOF
+
+          gh release create "$VERSION" \
+            --target "$COMMIT_SHA" \
+            --title "$RELEASE_TITLE" \
+            --notes-file release-notes.md
+
+          echo "Created GitHub release: $RELEASE_TITLE"
+```
