@@ -36,7 +36,7 @@ jobs:
           --health-start-period 10s
 
       idp-db:
-        image: postgres:13
+        image: postgres:16
         env:
           POSTGRES_DB: keycloak
           POSTGRES_USER: admin
