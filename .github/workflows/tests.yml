@@ -33,6 +33,19 @@ jobs:
           --health-timeout 5s
           --health-retries 10
           --health-start-period 10s
+      idp-db:
+        image: postgres:13
+        env:
+          POSTGRES_DB: keycloak
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: ci_test_db_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin -d keycloak"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
 
     env:
       # MongoDB connection
@@ -73,6 +86,117 @@ jobs:
       - name: Configure Beacon filesystem paths
         run: |
           sudo ln -s "$GITHUB_WORKSPACE/beacon" /beacon
+
+
+      - name: Start Keycloak
+        run: |
+          docker run -d \
+            --name idp \
+            --add-host=host.docker.internal:host-gateway \
+            -p 8080:8080 \
+            -e KEYCLOAK_USER=admin \
+            -e KEYCLOAK_PASSWORD=ci_test_admin_password \
+            -e DB_USER=admin \
+            -e DB_PASSWORD=ci_test_db_password \
+            -e DB_VENDOR=postgres \
+            -e DB_ADDR=host.docker.internal \
+            -e DB_PORT=5432 \
+            -e DB_DATABASE=keycloak \
+            -e KEYCLOAK_IMPORT=/tmp/beacon-realm.json \
+            -e KEYCLOAK_HOSTNAME=localhost \
+            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/tmp/beacon-realm.json:ro" \
+            jboss/keycloak:16.1.0
+
+      - name: Wait for Keycloak
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent \
+              http://127.0.0.1:8080/auth/realms/master \
+              > /dev/null; then
+              echo "Keycloak is ready"
+              exit 0
+            fi
+
+            if [ "$attempt" -eq 60 ]; then
+              docker logs idp
+              echo "Keycloak did not become ready"
+              exit 1
+            fi
+
+            sleep 5
+          done
+
+      - name: Configure Keycloak test user and audience mapper
+        run: |
+          docker exec idp \
+            /opt/jboss/keycloak/bin/kcadm.sh config credentials \
+            --server http://localhost:8080/auth \
+            --realm master \
+            --user admin \
+            --password ci_test_admin_password
+
+          docker exec idp \
+            /opt/jboss/keycloak/bin/kcadm.sh set-password \
+            --server http://localhost:8080/auth \
+            --realm Beacon \
+            --username jane \
+            --new-password hola
+
+          docker exec idp \
+            /opt/jboss/keycloak/bin/kcadm.sh get clients \
+            -r Beacon \
+            -q clientId=beacon \
+            > /tmp/keycloak-clients.json
+
+          CLIENT_ID=$(python -c '
+          import json
+          with open("/tmp/keycloak-clients.json", encoding="utf-8") as f:
+              clients = json.load(f)
+          matches = [c["id"] for c in clients if c["clientId"] == "beacon"]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Expected exactly one beacon client, found {len(matches)}"
+              )
+          print(matches[0])
+          ')
+
+          docker exec idp \
+            /opt/jboss/keycloak/bin/kcadm.sh get \
+            "clients/${CLIENT_ID}/protocol-mappers/models" \
+            -r Beacon \
+            > /tmp/keycloak-mappers.json
+
+          MAPPER_ID=$(python -c '
+          import json
+          with open("/tmp/keycloak-mappers.json", encoding="utf-8") as f:
+              mappers = json.load(f)
+          matches = [m["id"] for m in mappers if m["name"] == "aud"]
+          if len(matches) > 1:
+              raise SystemExit("Multiple mappers named aud found")
+          print(matches[0] if matches else "")
+          ')
+
+          if [ -n "$MAPPER_ID" ]; then
+            docker exec idp \
+              /opt/jboss/keycloak/bin/kcadm.sh delete \
+              "clients/${CLIENT_ID}/protocol-mappers/models/${MAPPER_ID}" \
+              -r Beacon
+          fi
+
+          docker exec idp \
+            /opt/jboss/keycloak/bin/kcadm.sh create \
+            "clients/${CLIENT_ID}/protocol-mappers/models" \
+            -r Beacon \
+            -s name=aud \
+            -s protocol=openid-connect \
+            -s protocolMapper=oidc-audience-mapper \
+            -s consentRequired=false \
+            -s 'config."included.client.audience"=beacon' \
+            -s 'config."access.token.claim"=true' \
+            -s 'config."id.token.claim"=false'
+
+          echo "Jane's password and the aud mapper configured"
+
 
       - name: Wait for MongoDB
         run: |
@@ -271,6 +395,74 @@ jobs:
       - name: Extract MongoDB filtering terms
         run: |
           python -m beacon.connections.mongo.extract_filtering_terms
+
+
+      - name: Create test IdP configuration and obtain access token
+        env:
+          CLIENT_SECRET: "b26ca0f9-1137-4bee-b453-ee51eefbe7ba"
+        run: |
+          set -euo pipefail
+
+          mkdir -p beacon/auth/idp_providers
+
+          cat > beacon/auth/idp_providers/testing_idp.env <<'EOF'
+          CLIENT_ID='beacon'
+          WELL_KNOWN_ENDPOINT='http://idp:8080/auth/realms/Beacon/.well-known/openid-configuration'
+          ISSUER='http://localhost:8080/auth/realms/Beacon'
+          MUST_INCLUDE_BEACON_URL_IN_AUDIENCE='False'
+          EOF
+
+          curl --fail-with-body --silent --show-error \
+            --location \
+            --request POST \
+            'http://127.0.0.1:8080/auth/realms/Beacon/protocol/openid-connect/token' \
+            --header 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'client_id=beacon' \
+            --data-urlencode "client_secret=${CLIENT_SECRET}" \
+            --data-urlencode 'username=jane' \
+            --data-urlencode 'password=hola' \
+            --data-urlencode 'realm=Beacon' \
+            --data-urlencode 'scope=openid' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:refresh_token' \
+            --output /tmp/keycloak-token-response.json
+
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          response = json.loads(
+              Path("/tmp/keycloak-token-response.json").read_text()
+          )
+          access_token = response.get("access_token")
+          if not access_token:
+              raise RuntimeError("Keycloak did not return an access token")
+
+          tests_path = Path("beacon/auth/tests.py")
+          source = tests_path.read_text(encoding="utf-8")
+
+          pattern = re.compile(
+              r"(?m)^(\s*mock_access_token\s*=\s*)(['\"]).*?\2\s*$"
+          )
+          updated, count = pattern.subn(
+              lambda match: match.group(1) + repr(access_token),
+              source,
+              count=1,
+          )
+
+          if count != 1:
+              raise RuntimeError(
+                  "Could not find mock_access_token assignment in "
+                  "beacon/auth/tests.py"
+              )
+
+          tests_path.write_text(updated, encoding="utf-8")
+          print("Access token obtained and mock_access_token updated")
+          PY
+
+          rm -f /tmp/keycloak-token-response.json
+
 
       - name: Run unit tests
         run: |
