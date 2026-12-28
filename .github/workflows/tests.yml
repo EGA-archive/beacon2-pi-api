@@ -253,101 +253,95 @@ jobs:
           docker logs --since 5m idp 2>&1 | grep -Ei \
             'admin|authentication|credential|invalid|error|warn' | tail -80 || true
 
-      - name: Configure Keycloak test user and audience mapper
+      - name: Configure Keycloak test realm
         run: |
           set -euo pipefail
 
-          docker exec idp \
-            /opt/keycloak/bin/kcadm.sh config credentials \
-            --server http://localhost:8080/auth \
-            --realm master \
-            --user admin \
-            --password secret
+          # Authenticate as the Keycloak administrator.
+          ADMIN_TOKEN=$(curl -fsS \
+            -X POST \
+            http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
+            -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'client_id=admin-cli' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'username=admin' \
+            --data-urlencode 'password=secret' \
+            | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+          AUTH_HEADER="Authorization: Bearer ${ADMIN_TOKEN}"
+          BASE_URL="http://127.0.0.1:8080/auth/admin/realms/Beacon"
 
           # Set Jane's test password.
-          docker exec idp \
-            /opt/keycloak/bin/kcadm.sh set-password \
-            --server http://localhost:8080/auth \
-            --realm Beacon \
-            --username jane \
-            --new-password hola
+          JANE_ID=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/users?username=jane&exact=true" \
+            | python -c '
+          import json,sys
+          users=json.load(sys.stdin)
+          if len(users) != 1:
+              raise SystemExit(f"Expected one jane user, found {len(users)}")
+          print(users[0]["id"])
+          ')
+
+          curl -fsS -X PUT \
+            -H "$AUTH_HEADER" \
+            -H 'Content-Type: application/json' \
+            "$BASE_URL/users/${JANE_ID}/reset-password" \
+            -d '{"type":"password","value":"hola","temporary":false}'
 
           # Retrieve the beacon client internal ID.
-          docker exec idp \
-            /opt/keycloak/bin/kcadm.sh get clients \
-            -r Beacon \
-            -q clientId=beacon \
-            > /tmp/keycloak-clients.json
+          CLIENT_ID=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/clients?clientId=beacon" \
+            | python -c '
+          import json,sys
+          clients=json.load(sys.stdin)
+          if len(clients) != 1:
+              raise SystemExit(f"Expected one beacon client, found {len(clients)}")
+          print(clients[0]["id"])
+          ')
 
-          CLIENT_ID=$(python - <<'PY'
-          import json
+          # Retrieve any existing audience mapper named aud.
+          MAPPERS=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models")
 
-          with open("/tmp/keycloak-clients.json", encoding="utf-8") as f:
-              clients = json.load(f)
-
-          matches = [
-              c["id"] for c in clients
-              if c["clientId"] == "beacon"
-          ]
-
-          if len(matches) != 1:
-              raise SystemExit(
-                  f"Expected exactly one beacon client, found {len(matches)}"
-              )
-
-          print(matches[0])
-          PY
-          )
-
-          echo "Beacon client internal ID retrieved."
-
-          # Check whether an aud mapper already exists.
-          docker exec idp \
-            /opt/keycloak/bin/kcadm.sh get \
-            "clients/${CLIENT_ID}/protocol-mappers/models" \
-            -r Beacon \
-            > /tmp/keycloak-mappers.json
-
-          MAPPER_ID=$(python - <<'PY'
-          import json
-
-          with open("/tmp/keycloak-mappers.json", encoding="utf-8") as f:
-              mappers = json.load(f)
-
-          matches = [
-              m["id"] for m in mappers
-              if m["name"] == "aud"
-          ]
-
-          if len(matches) > 1:
+          MAPPER_ID=$(printf '%s' "$MAPPERS" | python -c '
+          import json,sys
+          mappers=json.load(sys.stdin)
+          matches=[m["id"] for m in mappers if m["name"]=="aud"]
+          if len(matches)>1:
               raise SystemExit("Multiple mappers named aud found")
-
           print(matches[0] if matches else "")
-          PY
-          )
+          ')
 
-          # Remove the existing mapper if present.
+          # Delete the existing mapper if present.
           if [ -n "$MAPPER_ID" ]; then
-            docker exec idp \
-              /opt/keycloak/bin/kcadm.sh delete \
-              "clients/${CLIENT_ID}/protocol-mappers/models/${MAPPER_ID}" \
-              -r Beacon
+            curl -fsS -X DELETE \
+              -H "$AUTH_HEADER" \
+              "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models/${MAPPER_ID}"
           fi
 
           # Create the audience mapper.
-          docker exec idp \
-            /opt/keycloak/bin/kcadm.sh create \
-            "clients/${CLIENT_ID}/protocol-mappers/models" \
-            -r Beacon \
-            -s name=aud \
-            -s protocol=openid-connect \
-            -s protocolMapper=oidc-audience-mapper \
-            -s consentRequired=false \
-            -s 'config."included.client.audience"=beacon' \
-            -s 'config."access.token.claim"=true' \
-            -s 'config."id.token.claim"=false'
+          curl -fsS -X POST \
+            -H "$AUTH_HEADER" \
+            -H 'Content-Type: application/json' \
+            "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models" \
+            -d '{
+              "name": "aud",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.client.audience": "beacon",
+                "access.token.claim": "true",
+                "id.token.claim": "false"
+              }
+            }'
 
-          echo "Jane's password and the aud mapper configured."
+          unset ADMIN_TOKEN AUTH_HEADER
+
+          echo "Jane's password and the aud mapper configured successfully."
 
       # --------------------------------------------------
       # MONGODB
