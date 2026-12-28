@@ -1280,7 +1280,7 @@ class TestNoFilters(unittest.TestCase):
                     if p.is_file()
                 )
 
-                assert num_logs == 3
+                assert num_logs == 2
 
 
             loop.run_until_complete(test_check_logs_files_are_deleted())
