@@ -1,5 +1,4 @@
-
-name: Trivy Delayed Auto Merge
+name: Security and Dependabot Auto Merge
 
 on:
   schedule:
@@ -15,29 +14,79 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: trivy-delayed-automerge
+  group: security-automerge-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
 jobs:
-  delayed-auto-merge:
+  dependabot-auto-merge:
+    name: Enable eligible Dependabot auto-merge
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Fetch Dependabot metadata
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Update Dependabot branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "Checking whether Dependabot PR #$PR_NUMBER needs updating."
+
+          gh api \
+            --method PUT \
+            "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
+            --silent
+
+          echo "Dependabot branch update requested."
+
+      - name: Enable automatic merge
+        if: >-
+          steps.metadata.outputs.update-type == 'security-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'security-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'security-update:semver-major' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+
+        run: |
+          gh pr merge --auto --squash "$PR_URL"
+
+  security-delayed-auto-merge:
+    name: Enable eligible Trivy and CodeQL auto-merge
+    if: github.event_name != 'pull_request' ||
+        github.event.pull_request.user.login != 'dependabot[bot]'
+
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
-      - name: Check and merge eligible Trivy PR
+      - name: Check and merge eligible security PRs
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
 
-          echo "Checking Trivy remediation PRs in $REPOSITORY"
+          echo "Checking security remediation PRs in $REPOSITORY"
 
           PRS=$(gh pr list \
             --repo "$REPOSITORY" \
             --state open \
             --base main \
-            --head security/trivy-auto-remediation \
             --json number,createdAt,body,isDraft,baseRefName,headRefName)
 
           python - "$PRS" <<'PY'
@@ -51,7 +100,7 @@ jobs:
           prs = json.loads(sys.argv[1])
 
           if not prs:
-              print("No matching open Trivy PR targeting main.")
+              print("No matching open security PRs targeting main.")
               sys.exit(0)
 
           for pr in prs:
@@ -61,8 +110,16 @@ jobs:
                   print(f"PR #{number}: not targeting main. Skipping.")
                   continue
 
-              if pr["headRefName"] != "security/trivy-auto-remediation":
-                  print(f"PR #{number}: unexpected source branch. Skipping.")
+              branch = pr["headRefName"]
+
+              if branch == "security/trivy-auto-remediation":
+                  marker = "trivy-merge-delay-days"
+
+              elif re.fullmatch(r"codeql-autofix-alert-\d+-\d+", branch):
+                  marker = "security-merge-delay-days"
+
+              else:
+                  print(f"PR #{number}: unrelated source branch. Skipping.")
                   continue
 
               if pr["isDraft"]:
@@ -72,12 +129,12 @@ jobs:
               body = pr.get("body") or ""
 
               match = re.search(
-                  r"<!--\s*trivy-merge-delay-days:\s*(-?\d+)\s*-->",
+                  rf"<!--\s*{re.escape(marker)}:\s*(-?\d+)\s*-->",
                   body
               )
 
               if not match:
-                  print(f"PR #{number}: merge policy marker missing. Skipping.")
+                  print(f"PR #{number}: {marker} marker missing. Skipping.")
                   continue
 
               delay_days = int(match.group(1))
@@ -95,7 +152,7 @@ jobs:
               ).total_seconds() / 86400
 
               print(
-                  f"PR #{number}: {elapsed_days:.2f} days old; "
+                  f"PR #{number} ({branch}): {elapsed_days:.2f} days old; "
                   f"required delay: {delay_days} days."
               )
 

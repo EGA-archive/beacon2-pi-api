@@ -1,0 +1,306 @@
+name: Automatic API Version Bump and Release
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: api-version-bump
+  cancel-in-progress: false
+
+jobs:
+  bump-version-and-release:
+    name: Increment API version and create release
+    if: github.event.pull_request.merged == true
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # --------------------------------------------------
+      # CHECK ELIGIBLE MERGE
+      # --------------------------------------------------
+
+      - name: Check whether this is an eligible automatic-merge PR
+        id: eligible
+        env:
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$HEAD_BRANCH" == "security/trivy-auto-remediation" ]] ||
+             [[ "$HEAD_BRANCH" == dependabot/* ]] ||
+             [[ "$HEAD_BRANCH" =~ ^codeql-autofix-alert-[0-9]+-[0-9]+$ ]]; then
+            echo "result=true" >> "$GITHUB_OUTPUT"
+            echo "Eligible security or dependency PR: $HEAD_BRANCH"
+          else
+            echo "result=false" >> "$GITHUB_OUTPUT"
+            echo "Unrelated PR: $HEAD_BRANCH. Skipping."
+          fi
+
+      # --------------------------------------------------
+      # GET UNIT TEST COVERAGE
+      # --------------------------------------------------
+
+      - name: Find successful Unit Tests run for this PR
+        if: steps.eligible.outputs.result == 'true'
+        id: test-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          echo "Finding successful Unit Tests run for PR #$PR_NUMBER"
+
+          RUN_ID=$(gh api \
+            "/repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&per_page=100" \
+            --jq '
+              [
+                .workflow_runs[]
+                | select(.name == "Unit Tests")
+                | select(
+                    any(
+                      (.pull_requests // [])[];
+                      .number == (env.PR_NUMBER | tonumber)
+                    )
+                  )
+              ]
+              | sort_by(.created_at)
+              | last
+              | .id // empty
+            ')
+
+          if [ -z "$RUN_ID" ]; then
+            echo "No successful Unit Tests run found for this PR."
+            echo "coverage_available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Found successful Unit Tests run: $RUN_ID"
+
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download unit test coverage artifact
+        if: steps.test-run.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.test-run.outputs.run_id }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p coverage-artifact
+
+          gh run download "$RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name unit-test-coverage \
+            --dir coverage-artifact
+
+          if [ ! -f coverage-artifact/coverage.json ]; then
+            echo "Coverage JSON not found."
+            exit 1
+          fi
+
+          echo "Coverage artifact downloaded successfully."
+
+      - name: Read unit test coverage
+        id: coverage
+        if: steps.test-run.outputs.run_id != ''
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("coverage-artifact/coverage.json")
+
+          if not path.is_file():
+              raise SystemExit("Coverage report not found.")
+
+          data = json.loads(path.read_text(encoding="utf-8"))
+          totals = data["totals"]
+
+          percentage = totals["percent_covered"]
+          statements = totals["num_statements"]
+          covered = totals["covered_lines"]
+          branches = totals.get("num_branches", 0)
+          covered_branches = totals.get("covered_branches", 0)
+
+          print(f"Line coverage: {percentage:.2f}%")
+          print(f"Covered statements: {covered}/{statements}")
+          print(f"Covered branches: {covered_branches}/{branches}")
+
+          with open(
+              Path.cwd() / "coverage.env",
+              "w",
+              encoding="utf-8",
+          ) as file:
+              file.write(f"COVERAGE={percentage:.2f}\n")
+              file.write(f"COVERED={covered}\n")
+              file.write(f"STATEMENTS={statements}\n")
+              file.write(f"BRANCHES={covered_branches}\n")
+              file.write(f"TOTAL_BRANCHES={branches}\n")
+          PY
+
+          cat coverage.env >> "$GITHUB_ENV"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set unavailable coverage defaults
+        if: steps.coverage.outputs.available != 'true'
+        run: |
+          echo "COVERAGE=Not available" >> "$GITHUB_ENV"
+          echo "COVERED=Not available" >> "$GITHUB_ENV"
+          echo "STATEMENTS=Not available" >> "$GITHUB_ENV"
+          echo "BRANCHES=Not available" >> "$GITHUB_ENV"
+          echo "TOTAL_BRANCHES=Not available" >> "$GITHUB_ENV"
+
+      # --------------------------------------------------
+      # CHECKOUT MAIN
+      # --------------------------------------------------
+
+      - name: Checkout main
+        if: steps.eligible.outputs.result == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # --------------------------------------------------
+      # INCREMENT API VERSION
+      # --------------------------------------------------
+
+      - name: Increment API patch version
+        if: steps.eligible.outputs.result == 'true'
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          path = Path("beacon/conf/api_version.yml")
+          content = path.read_text(encoding="utf-8")
+
+          pattern = r"^(api_version:\s*v)(\d+)\.(\d+)\.(\d+)(\s*)$"
+          match = re.search(pattern, content, re.MULTILINE)
+
+          if not match:
+              raise SystemExit(
+                  f"Could not find a valid api_version in {path}"
+              )
+
+          major = int(match.group(2))
+          minor = int(match.group(3))
+          patch = int(match.group(4)) + 1
+
+          version = f"v{major}.{minor}.{patch}"
+
+          updated = re.sub(
+              pattern,
+              lambda m: (
+                  f"{m.group(1)}{major}.{minor}.{patch}{m.group(5)}"
+              ),
+              content,
+              count=1,
+              flags=re.MULTILINE,
+          )
+
+          path.write_text(updated, encoding="utf-8")
+
+          print(f"API version updated to {version}")
+          PY
+
+      # --------------------------------------------------
+      # COMMIT VERSION UPDATE
+      # --------------------------------------------------
+
+      - name: Commit and push version update
+        if: steps.eligible.outputs.result == 'true'
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add beacon/conf/api_version.yml
+
+          if git diff --cached --quiet; then
+            echo "No API version changes to commit."
+            exit 1
+          fi
+
+          VERSION=$(grep '^api_version:' beacon/conf/api_version.yml | awk '{print $2}')
+
+          git commit -m "chore: bump API version to $VERSION"
+          git push origin HEAD:main
+
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      # --------------------------------------------------
+      # CREATE RELEASE AND TAG
+      # --------------------------------------------------
+
+      - name: Create GitHub release and version tag
+        if: steps.eligible.outputs.result == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_TITLE="Beacon PI $VERSION"
+          RELEASE_DATE=$(date -u +"%Y-%m-%d")
+
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists."
+            exit 1
+          fi
+
+          cat > release-notes.md <<EOF
+          ## Beacon PI $VERSION
+
+          **Release date:** $RELEASE_DATE
+
+          ### Automatic merge details
+
+          - **Merged PR:** [#$PR_NUMBER: $PR_TITLE]($PR_URL)
+          - **Source branch:** \`$PR_BRANCH\`
+          - **PR author:** @$PR_AUTHOR
+          - **Merged by:** @$MERGED_BY
+
+          ### Changes performed
+
+          - The eligible security or dependency pull request was merged into \`main\`.
+          - The API patch version was incremented automatically.
+          - The API version is now \`$VERSION\`.
+
+          ### Unit test results
+
+          - **Code coverage:** $COVERAGE
+          - **Covered statements:** $COVERED / $STATEMENTS
+          - **Covered branches:** $BRANCHES / $TOTAL_BRANCHES
+
+          The coverage information comes from the successful Unit Tests workflow run associated with this pull request.
+          EOF
+
+          gh release create "$VERSION" \
+            --target "$COMMIT_SHA" \
+            --title "$RELEASE_TITLE" \
+            --notes-file release-notes.md
+
+          echo "Created GitHub release: $RELEASE_TITLE"
+          echo "Version tag: $VERSION"
