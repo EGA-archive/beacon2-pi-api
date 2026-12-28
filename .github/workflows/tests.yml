@@ -220,9 +220,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker exec -i idp bash <<'CONTAINER'
-          response=$(curl -sS \
-            -w '\nHTTP_STATUS:%{http_code}' \
+          HTTP_STATUS=$(curl -sS \
+            -o /tmp/keycloak-admin-response.json \
+            -w '%{http_code}' \
             -X POST \
             http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
             -H 'Content-Type: application/x-www-form-urlencoded' \
@@ -231,12 +231,25 @@ jobs:
             --data-urlencode 'username=admin' \
             --data-urlencode 'password=secret')
 
-          echo '=== Password grant response ==='
-          printf '%s\n' "$response" | sed -E \
-            's/"access_token":"[^"]*"/"access_token":"[REDACTED]"/g'
-          CONTAINER
+          echo "HTTP status: $HTTP_STATUS"
 
-          echo '=== Keycloak recent authentication logs ==='
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          response = json.loads(
+              Path("/tmp/keycloak-admin-response.json").read_text()
+          )
+
+          for key in ("error", "error_description", "token_type"):
+              if key in response:
+                  print(f"{key}: {response[key]}")
+
+          if "access_token" in response:
+              print("access_token: received (redacted)")
+          PY
+
+          echo "=== Keycloak recent logs ==="
           docker logs --since 5m idp 2>&1 | grep -Ei \
             'admin|authentication|credential|invalid|error|warn' | tail -80 || true
 
