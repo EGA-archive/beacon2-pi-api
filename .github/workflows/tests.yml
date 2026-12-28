@@ -220,23 +220,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          docker exec idp bash -c '
-            response=$(curl -sS \
-              -w "\nHTTP_STATUS:%{http_code}" \
-              -X POST \
-              http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
-              -H "Content-Type: application/x-www-form-urlencoded" \
-              --data-urlencode "client_id=admin-cli" \
-              --data-urlencode "grant_type=password" \
-              --data-urlencode "username=admin" \
-              --data-urlencode "password=secret")
+          docker exec -i idp bash <<'CONTAINER'
+          response=$(curl -sS \
+            -w '\nHTTP_STATUS:%{http_code}' \
+            -X POST \
+            http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
+            -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'client_id=admin-cli' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'username=admin' \
+            --data-urlencode 'password=secret')
 
-            echo "=== Password grant response ==="
-            echo "$response" | sed -E \
-              's/"access_token":"[^"]*"/"access_token":"[REDACTED]"/g'
-          '
+          echo '=== Password grant response ==='
+          printf '%s\n' "$response" | sed -E \
+            's/"access_token":"[^"]*"/"access_token":"[REDACTED]"/g'
+          CONTAINER
 
-          echo "=== Keycloak recent authentication logs ==="
+          echo '=== Keycloak recent authentication logs ==='
           docker logs --since 5m idp 2>&1 | grep -Ei \
             'admin|authentication|credential|invalid|error|warn' | tail -80 || true
 
