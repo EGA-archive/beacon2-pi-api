@@ -43,12 +43,16 @@ jobs:
         run: |
           echo "Checking whether Dependabot PR #$PR_NUMBER needs updating."
 
-          gh api \
-            --method PUT \
+          if OUTPUT=$(gh api --method PUT \
             "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
-            --silent
-
-          echo "Dependabot branch update requested."
+            2>&1); then
+            echo "Dependabot branch update requested."
+          elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
+            echo "::notice::Dependabot PR is already up to date. Continuing."
+          else
+            echo "::error::$OUTPUT"
+            exit 1
+          fi
 
       - name: Enable automatic merge
         if: >-
