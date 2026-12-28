@@ -115,24 +115,57 @@ jobs:
             -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/tmp/beacon-realm.json:ro" \
             quay.io/keycloak/keycloak:19.0.3-legacy
 
+
       - name: Wait for Keycloak
         run: |
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent \
-              http://127.0.0.1:8080/auth/realms/master \
-              > /dev/null; then
-              echo "Keycloak is ready"
-              exit 0
-            fi
+          set -u
 
-            if [ "$attempt" -eq 60 ]; then
-              docker logs idp
-              echo "Keycloak did not become ready"
+          echo "Checking Keycloak startup..."
+
+          for attempt in $(seq 1 30); do
+
+            RUNNING=$(docker inspect \
+              --format='{{.State.Running}}' idp 2>/dev/null || echo "missing")
+
+            if [ "$RUNNING" != "true" ]; then
+              echo "Keycloak container is not running."
+              docker ps -a
+              docker logs --tail 200 idp || true
               exit 1
             fi
 
-            sleep 5
+            HTTP_CODE=$(curl \
+              --connect-timeout 2 \
+              --max-time 3 \
+              --silent \
+              --output /dev/null \
+              --write-out '%{http_code}' \
+              http://127.0.0.1:8080/auth/realms/master \
+              || true)
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Keycloak is ready."
+              exit 0
+            fi
+
+            if [ $((attempt % 5)) -eq 0 ]; then
+              echo "Attempt $attempt/30 - HTTP status: $HTTP_CODE"
+              echo "Recent Keycloak logs:"
+              docker logs --tail 50 idp
+            fi
+
+            sleep 3
           done
+
+          echo "Keycloak did not become ready within 90 seconds."
+          echo "=== Container status ==="
+          docker inspect idp --format '{{json .State}}'
+          echo "=== Keycloak logs ==="
+          docker logs --tail 200 idp
+          echo "=== Docker containers ==="
+          docker ps -a
+          exit 1
+
 
       - name: Configure Keycloak test user and audience mapper
         run: |
