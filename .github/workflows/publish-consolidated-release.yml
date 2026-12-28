@@ -54,10 +54,11 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
 
-          RELEASE_DATE=$(date -u +"%Y-%m-%d")
+          export RELEASE_DATE=$(date -u +"%Y-%m-%d")
 
           python - <<'PY'
           import os
@@ -74,11 +75,12 @@ jobs:
               )
 
           release_date = os.environ["RELEASE_DATE"]
+          version = os.environ["VERSION"]
           pr_number = os.environ["PR_NUMBER"]
           merge_sha = os.environ["MERGE_SHA"]
 
           notes = [
-              f"# Beacon PI {os.environ['VERSION']}",
+              f"# Beacon PI {version}",
               "",
               f"**Release date:** {release_date}",
               f"**Version-bump PR:** #{pr_number}",
@@ -91,6 +93,8 @@ jobs:
               "\n".join(notes) + "\n",
               encoding="utf-8",
           )
+
+          print("Release notes prepared successfully.")
           PY
 
       - name: Create GitHub Release and version tag
