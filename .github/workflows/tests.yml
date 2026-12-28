@@ -164,6 +164,12 @@ jobs:
           client.close()
           PY
 
+      - name: Configure test dataset permissions
+        run: |
+          cp beacon/tests/mock_conf_files/permissions/datasets_permissions.yml \
+             beacon/permissions/datasets/datasets_permissions.yml
+          test -s beacon/permissions/datasets/datasets_permissions.yml
+
       - name: Run unit tests
         run: |
           python -m unittest beacon.tests.__main__ -v
