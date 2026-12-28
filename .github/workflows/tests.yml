@@ -53,6 +53,8 @@ jobs:
       # Disable the configuration watcher in CI
       BEACON_DISABLE_CONFIG_WATCHER: "true"
 
+      BEACON_TEST_CONFIG: "true"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
