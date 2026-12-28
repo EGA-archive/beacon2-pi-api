@@ -40,7 +40,7 @@ services:
       retries: 20
 
   idp:
-    image: sleighzy/keycloak
+    image: quay.io/keycloak/keycloak:19.0.3-legacy
     depends_on:
       idp-db:
         condition: service_healthy
