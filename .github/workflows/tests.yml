@@ -112,7 +112,7 @@ jobs:
             -e KC_HTTP_ENABLED=true \
             -e KC_HTTP_RELATIVE_PATH=/auth \
             -e KC_HOSTNAME=localhost \
-            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/opt/keycloak/data/import/beacon-realm.json:ro" \
+            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/opt/keycloak/data/import/Beacon-realm.json:ro" \
             quay.io/keycloak/keycloak:26.8.4 \
             start-dev --import-realm
 
