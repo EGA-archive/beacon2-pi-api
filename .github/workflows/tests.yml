@@ -192,6 +192,31 @@ jobs:
           client.close()
           PY
 
+
+      - name: Enable EUCAIM model for tests
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          config_path = Path("beacon/conf/models/models_conf.yml")
+
+          with config_path.open("r", encoding="utf-8") as file:
+              models_config = yaml.safe_load(file)
+
+          models_config["EUCAIM"]["model_enabled"] = True
+
+          with config_path.open("w", encoding="utf-8") as file:
+              yaml.safe_dump(
+                  models_config,
+                  file,
+                  sort_keys=False,
+                  allow_unicode=True,
+              )
+
+          print("EUCAIM model enabled for CI tests")
+          PY
+
       - name: Import EUCAIM metadata
         run: |
           python - <<'PY'
