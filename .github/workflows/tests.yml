@@ -111,28 +111,29 @@ jobs:
             -e DB_DATABASE=keycloak \
             -e KEYCLOAK_IMPORT=/tmp/beacon-realm.json \
             -e KEYCLOAK_HOSTNAME=localhost \
-            -e JAVA_OPTS_APPEND="-XX:-UseContainerSupport" \
+            -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
             -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/tmp/beacon-realm.json:ro" \
             quay.io/keycloak/keycloak:19.0.3-legacy
 
-      - name: Wait for Keycloak
+      - name: Start Keycloak
         run: |
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent \
-              http://127.0.0.1:8080/auth/realms/master \
-              > /dev/null; then
-              echo "Keycloak is ready"
-              exit 0
-            fi
-
-            if [ "$attempt" -eq 60 ]; then
-              docker logs idp
-              echo "Keycloak did not become ready"
-              exit 1
-            fi
-
-            sleep 5
-          done
+          docker run -d \
+            --name idp \
+            --add-host=host.docker.internal:host-gateway \
+            -p 8080:8080 \
+            -e KEYCLOAK_USER=admin \
+            -e KEYCLOAK_PASSWORD=ci_test_admin_password \
+            -e DB_USER=admin \
+            -e DB_PASSWORD=ci_test_db_password \
+            -e DB_VENDOR=postgres \
+            -e DB_ADDR=host.docker.internal \
+            -e DB_PORT=5432 \
+            -e DB_DATABASE=keycloak \
+            -e KEYCLOAK_IMPORT=/tmp/beacon-realm.json \
+            -e KEYCLOAK_HOSTNAME=localhost \
+            -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
+            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/tmp/beacon-realm.json:ro" \
+            quay.io/keycloak/keycloak:19.0.3-legacy
 
       - name: Configure Keycloak test user and audience mapper
         run: |
