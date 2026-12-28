@@ -101,19 +101,20 @@ jobs:
             --name idp \
             --add-host=host.docker.internal:host-gateway \
             -p 8080:8080 \
-            -e KEYCLOAK_USER=admin \
-            -e KEYCLOAK_PASSWORD=secret \
-            -e DB_USER=admin \
-            -e DB_PASSWORD=ci_test_db_password \
-            -e DB_VENDOR=postgres \
-            -e DB_ADDR=host.docker.internal \
-            -e DB_PORT=5432 \
-            -e DB_DATABASE=keycloak \
-            -e KEYCLOAK_IMPORT=/tmp/beacon-realm.json \
-            -e KEYCLOAK_HOSTNAME=localhost \
-            -e JAVA_TOOL_OPTIONS="-XX:-UseContainerSupport" \
-            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/tmp/beacon-realm.json:ro" \
-            quay.io/keycloak/keycloak:19.0.3-legacy
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=secret \
+            -e KC_DB=postgres \
+            -e KC_DB_URL_HOST=host.docker.internal \
+            -e KC_DB_URL_PORT=5432 \
+            -e KC_DB_URL_DATABASE=keycloak \
+            -e KC_DB_USERNAME=admin \
+            -e KC_DB_PASSWORD=ci_test_db_password \
+            -e KC_HTTP_ENABLED=true \
+            -e KC_HTTP_RELATIVE_PATH=/auth \
+            -e KC_HOSTNAME=localhost \
+            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/opt/keycloak/data/import/beacon-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.4 \
+            start-dev --import-realm
 
 
       - name: Wait for Keycloak
@@ -172,7 +173,7 @@ jobs:
           set -euo pipefail
 
           docker exec idp \
-            /opt/jboss/keycloak/bin/kcadm.sh config credentials \
+            /opt/keycloak/bin/kcadm.sh config credentials \
             --server http://localhost:8080/auth \
             --realm master \
             --user admin \
@@ -180,7 +181,7 @@ jobs:
 
           # Set Jane's test password.
           docker exec idp \
-            /opt/jboss/keycloak/bin/kcadm.sh set-password \
+            /opt/keycloak/bin/kcadm.sh set-password \
             --server http://localhost:8080/auth \
             --realm Beacon \
             --username jane \
@@ -188,7 +189,7 @@ jobs:
 
           # Retrieve the beacon client internal ID.
           docker exec idp \
-            /opt/jboss/keycloak/bin/kcadm.sh get clients \
+            /opt/keycloak/bin/kcadm.sh get clients \
             -r Beacon \
             -q clientId=beacon \
             > /tmp/keycloak-clients.json
@@ -211,7 +212,7 @@ jobs:
 
           # Check whether an aud mapper already exists.
           docker exec idp \
-            /opt/jboss/keycloak/bin/kcadm.sh get \
+            /opt/keycloak/bin/kcadm.sh get \
             "clients/${CLIENT_ID}/protocol-mappers/models" \
             -r Beacon \
             > /tmp/keycloak-mappers.json
@@ -233,7 +234,7 @@ jobs:
           # Remove the existing mapper if present.
           if [ -n "$MAPPER_ID" ]; then
             docker exec idp \
-              /opt/jboss/keycloak/bin/kcadm.sh delete \
+              /opt/keycloak/bin/kcadm.sh delete \
               "clients/${CLIENT_ID}/protocol-mappers/models/${MAPPER_ID}" \
               -r Beacon
           fi
@@ -243,7 +244,7 @@ jobs:
           # - access token = true
           # - ID token = false
           docker exec idp \
-            /opt/jboss/keycloak/bin/kcadm.sh create \
+            /opt/keycloak/bin/kcadm.sh create \
             "clients/${CLIENT_ID}/protocol-mappers/models" \
             -r Beacon \
             -s name=aud \
