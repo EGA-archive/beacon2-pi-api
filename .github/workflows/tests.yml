@@ -75,6 +75,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Prepare Beacon filesystem
+        run: |
+          sudo ln -s "$GITHUB_WORKSPACE/beacon" /beacon
+          sudo mkdir -p /beacon/logs/log_files
+          sudo chmod -R 777 /beacon/logs
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
