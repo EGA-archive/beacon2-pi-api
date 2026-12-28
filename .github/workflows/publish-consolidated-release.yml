@@ -1,0 +1,116 @@
+name: Publish Consolidated Release
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: publish-consolidated-release
+  cancel-in-progress: false
+
+jobs:
+  publish-release:
+    name: Publish Beacon PI release
+    if: >-
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'release/automatic-version-bump'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Read API version
+        id: version
+        run: |
+          set -euo pipefail
+
+          VERSION=$(awk '
+            /^api_version:/ { print $2; exit }
+          ' beacon/conf/api_version.yml)
+
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid API version: $VERSION"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "API version: $VERSION"
+
+      - name: Prepare release notes
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+
+          RELEASE_DATE=$(date -u +"%Y-%m-%d")
+
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          body = os.environ.get("PR_BODY") or ""
+
+          if not body.strip():
+              raise SystemExit("Version-bump PR description is empty.")
+
+          if "<!-- release-batch-cutoff:" not in body:
+              raise SystemExit(
+                  "Release batch cutoff marker missing from PR description."
+              )
+
+          release_date = os.environ["RELEASE_DATE"]
+          pr_number = os.environ["PR_NUMBER"]
+          merge_sha = os.environ["MERGE_SHA"]
+
+          notes = [
+              f"# Beacon PI {os.environ['VERSION']}",
+              "",
+              f"**Release date:** {release_date}",
+              f"**Version-bump PR:** #{pr_number}",
+              f"**Merge commit:** `{merge_sha}`",
+              "",
+              body,
+          ]
+
+          Path("final-release-notes.md").write_text(
+              "\n".join(notes) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Create GitHub Release and version tag
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists. Skipping."
+            exit 0
+          fi
+
+          gh release create "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$MERGE_SHA" \
+            --title "Beacon PI $VERSION" \
+            --notes-file final-release-notes.md
+
+          echo "Published Beacon PI $VERSION"

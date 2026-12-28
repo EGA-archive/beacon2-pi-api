@@ -1,4 +1,4 @@
-name: Automatic API Version Bump and Release
+name: Automatic API Version Bump
 
 on:
   schedule:
@@ -7,38 +7,54 @@ on:
 
 permissions:
   contents: write
-  pull-requests: read
+  pull-requests: write
   actions: read
 
 concurrency:
-  group: automatic-api-version-release
+  group: automatic-api-version-batch
   cancel-in-progress: false
 
 jobs:
-  batch-release:
-    name: Create consolidated security release
+  prepare-version-bump:
+    name: Prepare consolidated version bump
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      # --------------------------------------------------
-      # CHECKOUT MAIN
-      # --------------------------------------------------
-
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
-      # --------------------------------------------------
-      # FIND PREVIOUS RELEASE CUTOFF
-      # --------------------------------------------------
+      - name: Check for an existing version-bump PR
+        id: existing
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          PR_NUMBER=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state open \
+            --base main \
+            --head "$GITHUB_REPOSITORY:release/automatic-version-bump" \
+            --json number \
+            --jq '.[0].number // empty')
+
+          if [ -n "$PR_NUMBER" ]; then
+            echo "An open version-bump PR already exists: #$PR_NUMBER"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No existing version-bump PR."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Determine release batch period
+        if: steps.existing.outputs.exists == 'false'
         id: period
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -62,7 +78,7 @@ jobs:
 
           LAST_RELEASE=$(echo "$RELEASE" | jq -r '
             .body
-            | capture("<!--\\s*release-batch-cutoff:\\s*(?<date>[^\\s]+)\\s*-->") 
+            | capture("<!--\\s*release-batch-cutoff:\\s*(?<date>[^\\s]+)\\s*-->")
             | .date
           ' 2>/dev/null || true)
 
@@ -76,14 +92,11 @@ jobs:
           echo "last_release=$LAST_RELEASE" >> "$GITHUB_OUTPUT"
           echo "cutoff=$CUTOFF" >> "$GITHUB_OUTPUT"
 
-      # --------------------------------------------------
-      # FIND ELIGIBLE MERGED PULL REQUESTS
-      # --------------------------------------------------
-
       - name: Find eligible merged pull requests
+        if: steps.existing.outputs.exists == 'false'
         id: batch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           LAST_RELEASE: ${{ steps.period.outputs.last_release }}
           CUTOFF: ${{ steps.period.outputs.cutoff }}
         run: |
@@ -159,24 +172,10 @@ jobs:
               f.write(f"count={len(eligible)}\n")
           PY
 
-      # --------------------------------------------------
-      # STOP IF THERE ARE NO NEW ELIGIBLE PRS
-      # --------------------------------------------------
-
-      - name: Check whether a release is required
-        if: steps.batch.outputs.count == '0'
-        run: |
-          echo "No new eligible merged PRs."
-          echo "No version bump or release is required."
-
-      # --------------------------------------------------
-      # DOWNLOAD COVERAGE FOR EACH PR
-      # --------------------------------------------------
-
       - name: Download unit test coverage reports
-        if: steps.batch.outputs.count != '0'
+        if: steps.existing.outputs.exists == 'false' && steps.batch.outputs.count != '0'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -209,6 +208,7 @@ jobs:
               [
                 .workflow_runs[]
                 | select(.name == "Unit Tests")
+                | select(.event == "pull_request")
               ]
               | sort_by(.created_at)
               | last
@@ -233,12 +233,8 @@ jobs:
 
           done < coverage-prs.txt
 
-      # --------------------------------------------------
-      # BUILD RELEASE NOTES
-      # --------------------------------------------------
-
-      - name: Prepare consolidated release notes
-        if: steps.batch.outputs.count != '0'
+      - name: Prepare consolidated version-bump PR description
+        if: steps.existing.outputs.exists == 'false' && steps.batch.outputs.count != '0'
         env:
           CUTOFF: ${{ steps.period.outputs.cutoff }}
         run: |
@@ -246,6 +242,7 @@ jobs:
 
           python - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           prs = json.loads(
@@ -253,12 +250,16 @@ jobs:
           )
 
           lines = [
-              "## Included pull requests",
+              "## Consolidated automatic security release",
+              "",
+              "This PR increments the Beacon PI API patch version once",
+              "for the following eligible merged pull requests.",
               "",
           ]
 
           for pr in prs:
               number = pr["number"]
+
               coverage_file = (
                   Path("coverage-reports")
                   / str(number)
@@ -293,29 +294,21 @@ jobs:
               ])
 
           lines.extend([
-              "## Automated release actions",
+              "## Version update",
               "",
-              "- All listed eligible PRs were merged into `main`.",
-              "- The API patch version was incremented once for this batch.",
-              "- A single consolidated GitHub Release was created.",
+              "The API patch version is incremented once for this batch.",
               "",
-              f"<!-- release-batch-cutoff: {__import__('os').environ['CUTOFF']} -->",
+              f"<!-- release-batch-cutoff: {os.environ['CUTOFF']} -->",
           ])
 
           Path("release-notes.md").write_text(
               "\n".join(lines) + "\n",
               encoding="utf-8",
           )
-
-          print(Path("release-notes.md").read_text(encoding="utf-8"))
           PY
 
-      # --------------------------------------------------
-      # INCREMENT API PATCH VERSION ONCE
-      # --------------------------------------------------
-
       - name: Increment API patch version
-        if: steps.batch.outputs.count != '0'
+        if: steps.existing.outputs.exists == 'false' && steps.batch.outputs.count != '0'
         run: |
           set -euo pipefail
 
@@ -356,64 +349,38 @@ jobs:
 
           path.write_text(updated, encoding="utf-8")
 
-          with open(
-              __import__("os").environ["GITHUB_ENV"],
-              "a",
-              encoding="utf-8",
-          ) as f:
-              f.write(f"VERSION={version}\n")
-
           print(f"New API version: {version}")
           PY
 
-      # --------------------------------------------------
-      # COMMIT VERSION UPDATE
-      # --------------------------------------------------
+      - name: Create version-bump pull request
+        if: steps.existing.outputs.exists == 'false' && steps.batch.outputs.count != '0'
+        id: create-pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.AUTOFIX_TOKEN }}
+          branch: release/automatic-version-bump
+          base: main
+          delete-branch: false
+          draft: false
+          title: "Release: consolidated security and dependency updates"
+          commit-message: "chore: bump API patch version"
+          body-path: release-notes.md
+          add-paths: |
+            beacon/conf/api_version.yml
 
-      - name: Commit and push version update
-        if: steps.batch.outputs.count != '0'
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add beacon/conf/api_version.yml
-
-          git commit \
-            -m "chore: bump API version to $VERSION"
-
-          git push origin HEAD:main
-
-          echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-
-      # --------------------------------------------------
-      # CREATE ONE CONSOLIDATED RELEASE
-      # --------------------------------------------------
-
-      - name: Create consolidated GitHub Release
-        if: steps.batch.outputs.count != '0'
+      - name: Enable automatic merge of version-bump PR
+        if: steps.create-pr.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
         run: |
           set -euo pipefail
 
-          RELEASE_DATE=$(date -u +"%Y-%m-%d")
+          echo "Enabling automatic merge for version-bump PR #$PR_NUMBER"
 
-          {
-            echo "# Beacon PI $VERSION"
-            echo ""
-            echo "**Release date:** $RELEASE_DATE"
-            echo ""
-            cat release-notes.md
-          } > final-release-notes.md
-
-          gh release create "$VERSION" \
+          gh pr merge "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$COMMIT_SHA" \
-            --title "Beacon PI $VERSION" \
-            --notes-file final-release-notes.md
+            --auto \
+            --squash
 
-          echo "Created consolidated release: Beacon PI $VERSION"
-          echo "Included PR count: ${{ steps.batch.outputs.count }}"
+          echo "Automatic merge enabled. Waiting for required checks."
