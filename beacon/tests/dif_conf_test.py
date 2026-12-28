@@ -1253,7 +1253,7 @@ class TestNoFilters(unittest.TestCase):
 
             # Configure unsupported default granularity
             conf_override.config.log_file='/beacon/logs/log_files/logs_test.log'
-            conf_override.config.num_of_files_to_keep=1
+            conf_override.config.log_num_of_files_to_keep=1
             conf_override.config.log_rotating_interval='S'
             app = create_app()
             client = TestClient(TestServer(app), loop=loop)
@@ -1288,7 +1288,7 @@ class TestNoFilters(unittest.TestCase):
 
             # Restore valid default granularity
             conf_override.config.log_file=None
-            conf_override.config.num_of_files_to_keep=7
+            conf_override.config.log_num_of_files_to_keep=7
             conf_override.config.log_rotating_interval='midnight'
 
     def test_main_allowed_uris_fails(self):
