@@ -40,7 +40,7 @@ jobs:
         env:
           POSTGRES_DB: keycloak
           POSTGRES_USER: admin
-          POSTGRES_PASSWORD: ci_test_db_password
+          POSTGRES_PASSWORD: secret
         ports:
           - 5432:5432
         options: >-
