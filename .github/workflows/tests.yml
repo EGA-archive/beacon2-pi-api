@@ -622,9 +622,13 @@ jobs:
       # RUN TESTS
       # --------------------------------------------------
 
-      - name: Run unit tests
+      - name: Run all unit tests
         run: |
-          python -m unittest beacon.tests.__main__ -v
+          python -m unittest \
+            beacon.tests.__main__ \
+            beacon.tests.dif_conf_test \
+            beacon.tests.exception_tests \
+            -v
 
       # --------------------------------------------------
       # FAILURE DIAGNOSTICS
