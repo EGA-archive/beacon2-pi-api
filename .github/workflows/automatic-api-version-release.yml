@@ -47,40 +47,28 @@ jobs:
           RELEASES=$(gh release list \
             --repo "$GITHUB_REPOSITORY" \
             --limit 1 \
-            --json tagName,body,publishedAt)
+            --json tagName,publishedAt)
 
-          LAST_RELEASE=$(python - "$RELEASES" <<'PY'
-          import json
-          import re
-          import sys
+          LAST_TAG=$(echo "$RELEASES" | jq -r '.[0].tagName // empty')
 
-          releases = json.loads(sys.argv[1])
+          if [ -z "$LAST_TAG" ]; then
+            echo "::error::No previous GitHub Release found."
+            exit 1
+          fi
 
-          if not releases:
-              raise SystemExit(
-                  "No previous GitHub Release found. "
-                  "Create an initial baseline release before using batch releases."
-              )
+          RELEASE=$(gh release view "$LAST_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json body,publishedAt)
 
-          release = releases[0]
-          body = release.get("body") or ""
+          LAST_RELEASE=$(echo "$RELEASE" | jq -r '
+            .body
+            | capture("<!--\\s*release-batch-cutoff:\\s*(?<date>[^\\s]+)\\s*-->") 
+            | .date
+          ' 2>/dev/null || true)
 
-          marker = re.search(
-              r"<!--\s*release-batch-cutoff:\s*([^\s]+)\s*-->",
-              body
-          )
-
-          if marker:
-              print(marker.group(1))
-          else:
-              published = release.get("publishedAt")
-              if not published:
-                  raise SystemExit(
-                      "Previous release has no publication date."
-                  )
-              print(published)
-          PY
-          )
+          if [ -z "$LAST_RELEASE" ]; then
+            LAST_RELEASE=$(echo "$RELEASE" | jq -r '.publishedAt')
+          fi
 
           echo "Previous release cutoff: $LAST_RELEASE"
           echo "Current batch cutoff: $CUTOFF"
