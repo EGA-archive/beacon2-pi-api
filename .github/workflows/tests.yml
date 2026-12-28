@@ -192,6 +192,57 @@ jobs:
           client.close()
           PY
 
+      - name: Import EUCAIM metadata
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from pymongo import MongoClient
+          from bson import json_util
+
+          data_path = Path("beacon/connections/mongo/data/EUCAIM")
+
+          client = MongoClient(
+              "mongodb://root:example@127.0.0.1:27017/?authSource=admin"
+          )
+          db = client["beacon_test"]
+
+          fixtures = {
+              "CollectionsMetadata.json": "collections",
+              "PatientsMetadata.json": "patients",
+          }
+
+          for filename, collection_name in fixtures.items():
+              fixture_file = data_path / filename
+
+              if not fixture_file.is_file():
+                  raise FileNotFoundError(
+                      f"Missing EUCAIM fixture: {fixture_file}"
+                  )
+
+              documents = json_util.loads(
+                  fixture_file.read_text(encoding="utf-8")
+              )
+
+              if isinstance(documents, dict):
+                  documents = [documents]
+
+              if not isinstance(documents, list):
+                  raise ValueError(
+                      f"{fixture_file} must contain a JSON object or array"
+                  )
+
+              if documents:
+                  result = db[collection_name].insert_many(documents)
+                  print(
+                      f"{collection_name}: "
+                      f"{len(result.inserted_ids)} documents imported"
+                  )
+              else:
+                  print(f"{collection_name}: empty fixture")
+
+          client.close()
+          PY
+
       - name: Extract MongoDB filtering terms
         run: |
           python -m beacon.connections.mongo.extract_filtering_terms
