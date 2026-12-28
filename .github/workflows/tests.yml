@@ -108,7 +108,7 @@ jobs:
             -e KC_DB_URL_PORT=5432 \
             -e KC_DB_URL_DATABASE=keycloak \
             -e KC_DB_USERNAME=admin \
-            -e KC_DB_PASSWORD=ci_test_db_password \
+            -e KC_DB_PASSWORD=secret \
             -e KC_HTTP_ENABLED=true \
             -e KC_HTTP_RELATIVE_PATH=/auth \
             -e KC_HOSTNAME=localhost \
