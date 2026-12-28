@@ -1,118 +1,258 @@
 name: Automatic API Version Bump and Release
 
 on:
-  pull_request:
-    types:
-      - closed
-    branches:
-      - main
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: read
   actions: read
 
 concurrency:
-  group: api-version-bump
+  group: automatic-api-version-release
   cancel-in-progress: false
 
 jobs:
-  bump-version-and-release:
-    name: Increment API version and create release
-    if: github.event.pull_request.merged == true
-
+  batch-release:
+    name: Create consolidated security release
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       # --------------------------------------------------
-      # CHECK ELIGIBLE MERGE
+      # CHECKOUT MAIN
       # --------------------------------------------------
 
-      - name: Check whether this is an eligible automatic-merge PR
-        id: eligible
-        env:
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          set -euo pipefail
-
-          if [[ "$HEAD_BRANCH" == "security/trivy-auto-remediation" ]] ||
-             [[ "$HEAD_BRANCH" == dependabot/* ]] ||
-             [[ "$HEAD_BRANCH" =~ ^codeql-autofix-alert-[0-9]+-[0-9]+$ ]]; then
-            echo "result=true" >> "$GITHUB_OUTPUT"
-            echo "Eligible security or dependency PR: $HEAD_BRANCH"
-          else
-            echo "result=false" >> "$GITHUB_OUTPUT"
-            echo "Unrelated PR: $HEAD_BRANCH. Skipping."
-          fi
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       # --------------------------------------------------
-      # GET UNIT TEST COVERAGE
+      # FIND PREVIOUS RELEASE CUTOFF
       # --------------------------------------------------
 
-      - name: Find successful Unit Tests run for this PR
-        if: steps.eligible.outputs.result == 'true'
-        id: test-run
+      - name: Determine release batch period
+        id: period
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
 
-          echo "Finding successful Unit Tests run for PR #$PR_NUMBER"
+          CUTOFF=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-          RUN_ID=$(gh api \
-            "/repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=success&per_page=100" \
-            --jq '
+          RELEASES=$(gh release list \
+            --repo "$GITHUB_REPOSITORY" \
+            --limit 1 \
+            --json tagName,body,publishedAt)
+
+          LAST_RELEASE=$(python - "$RELEASES" <<'PY'
+          import json
+          import re
+          import sys
+
+          releases = json.loads(sys.argv[1])
+
+          if not releases:
+              raise SystemExit(
+                  "No previous GitHub Release found. "
+                  "Create an initial baseline release before using batch releases."
+              )
+
+          release = releases[0]
+          body = release.get("body") or ""
+
+          marker = re.search(
+              r"<!--\s*release-batch-cutoff:\s*([^\s]+)\s*-->",
+              body
+          )
+
+          if marker:
+              print(marker.group(1))
+          else:
+              published = release.get("publishedAt")
+              if not published:
+                  raise SystemExit(
+                      "Previous release has no publication date."
+                  )
+              print(published)
+          PY
+          )
+
+          echo "Previous release cutoff: $LAST_RELEASE"
+          echo "Current batch cutoff: $CUTOFF"
+
+          echo "last_release=$LAST_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "cutoff=$CUTOFF" >> "$GITHUB_OUTPUT"
+
+      # --------------------------------------------------
+      # FIND ELIGIBLE MERGED PULL REQUESTS
+      # --------------------------------------------------
+
+      - name: Find eligible merged pull requests
+        id: batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST_RELEASE: ${{ steps.period.outputs.last_release }}
+          CUTOFF: ${{ steps.period.outputs.cutoff }}
+        run: |
+          set -euo pipefail
+
+          PRS=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --state merged \
+            --base main \
+            --limit 1000 \
+            --json number,title,url,headRefName,mergedAt,author,mergedBy,headRefOid)
+
+          python - "$PRS" <<'PY'
+          import json
+          import re
+          import sys
+          import os
+          from datetime import datetime
+
+          prs = json.loads(sys.argv[1])
+
+          last_release = datetime.fromisoformat(
+              os.environ["LAST_RELEASE"].replace("Z", "+00:00")
+          )
+
+          cutoff = datetime.fromisoformat(
+              os.environ["CUTOFF"].replace("Z", "+00:00")
+          )
+
+          eligible = []
+
+          for pr in prs:
+              branch = pr.get("headRefName") or ""
+
+              is_eligible = (
+                  branch == "security/trivy-auto-remediation"
+                  or branch.startswith("dependabot/")
+                  or re.fullmatch(
+                      r"codeql-autofix-alert-\d+-\d+",
+                      branch
+                  )
+              )
+
+              if not is_eligible:
+                  continue
+
+              merged_at = pr.get("mergedAt")
+
+              if not merged_at:
+                  continue
+
+              merged = datetime.fromisoformat(
+                  merged_at.replace("Z", "+00:00")
+              )
+
+              if last_release < merged <= cutoff:
+                  eligible.append(pr)
+
+          eligible.sort(key=lambda pr: pr["mergedAt"])
+
+          with open("batch-prs.json", "w", encoding="utf-8") as f:
+              json.dump(eligible, f, indent=2)
+
+          print(f"Eligible merged PRs found: {len(eligible)}")
+
+          for pr in eligible:
+              print(
+                  f"PR #{pr['number']}: "
+                  f"{pr['title']} ({pr['headRefName']})"
+              )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"count={len(eligible)}\n")
+          PY
+
+      # --------------------------------------------------
+      # STOP IF THERE ARE NO NEW ELIGIBLE PRS
+      # --------------------------------------------------
+
+      - name: Check whether a release is required
+        if: steps.batch.outputs.count == '0'
+        run: |
+          echo "No new eligible merged PRs."
+          echo "No version bump or release is required."
+
+      # --------------------------------------------------
+      # DOWNLOAD COVERAGE FOR EACH PR
+      # --------------------------------------------------
+
+      - name: Download unit test coverage reports
+        if: steps.batch.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p coverage-reports
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          prs = json.loads(
+              Path("batch-prs.json").read_text(encoding="utf-8")
+          )
+
+          with open("coverage-prs.txt", "w", encoding="utf-8") as f:
+              for pr in prs:
+                  f.write(
+                      f"{pr['number']} {pr.get('headRefOid') or ''}\n"
+                  )
+          PY
+
+          while read -r PR_NUMBER HEAD_SHA; do
+            [ -n "$HEAD_SHA" ] || continue
+
+            echo "Looking for coverage for PR #$PR_NUMBER"
+
+            RUNS=$(gh api \
+              "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&status=success&per_page=100")
+
+            RUN_ID=$(echo "$RUNS" | jq -r '
               [
                 .workflow_runs[]
                 | select(.name == "Unit Tests")
-                | select(
-                    any(
-                      (.pull_requests // [])[];
-                      .number == (env.PR_NUMBER | tonumber)
-                    )
-                  )
               ]
               | sort_by(.created_at)
               | last
               | .id // empty
             ')
 
-          if [ -z "$RUN_ID" ]; then
-            echo "No successful Unit Tests run found for this PR."
-            echo "coverage_available=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+            if [ -z "$RUN_ID" ]; then
+              echo "No successful Unit Tests run found for PR #$PR_NUMBER."
+              continue
+            fi
 
-          echo "Found successful Unit Tests run: $RUN_ID"
+            mkdir -p "coverage-reports/$PR_NUMBER"
 
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+            if gh run download "$RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name unit-test-coverage \
+              --dir "coverage-reports/$PR_NUMBER"; then
+              echo "Coverage downloaded for PR #$PR_NUMBER"
+            else
+              echo "Coverage artifact unavailable for PR #$PR_NUMBER"
+            fi
 
-      - name: Download unit test coverage artifact
-        if: steps.test-run.outputs.run_id != ''
+          done < coverage-prs.txt
+
+      # --------------------------------------------------
+      # BUILD RELEASE NOTES
+      # --------------------------------------------------
+
+      - name: Prepare consolidated release notes
+        if: steps.batch.outputs.count != '0'
         env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ steps.test-run.outputs.run_id }}
-        run: |
-          set -euo pipefail
-
-          mkdir -p coverage-artifact
-
-          gh run download "$RUN_ID" \
-            --repo "$GITHUB_REPOSITORY" \
-            --name unit-test-coverage \
-            --dir coverage-artifact
-
-          if [ ! -f coverage-artifact/coverage.json ]; then
-            echo "Coverage JSON not found."
-            exit 1
-          fi
-
-          echo "Coverage artifact downloaded successfully."
-
-      - name: Read unit test coverage
-        id: coverage
-        if: steps.test-run.outputs.run_id != ''
+          CUTOFF: ${{ steps.period.outputs.cutoff }}
         run: |
           set -euo pipefail
 
@@ -120,65 +260,74 @@ jobs:
           import json
           from pathlib import Path
 
-          path = Path("coverage-artifact/coverage.json")
+          prs = json.loads(
+              Path("batch-prs.json").read_text(encoding="utf-8")
+          )
 
-          if not path.is_file():
-              raise SystemExit("Coverage report not found.")
+          lines = [
+              "## Included pull requests",
+              "",
+          ]
 
-          data = json.loads(path.read_text(encoding="utf-8"))
-          totals = data["totals"]
+          for pr in prs:
+              number = pr["number"]
+              coverage_file = (
+                  Path("coverage-reports")
+                  / str(number)
+                  / "coverage.json"
+              )
 
-          percentage = totals["percent_covered"]
-          statements = totals["num_statements"]
-          covered = totals["covered_lines"]
-          branches = totals.get("num_branches", 0)
-          covered_branches = totals.get("covered_branches", 0)
+              coverage_text = "Not available"
 
-          print(f"Line coverage: {percentage:.2f}%")
-          print(f"Covered statements: {covered}/{statements}")
-          print(f"Covered branches: {covered_branches}/{branches}")
+              if coverage_file.is_file():
+                  try:
+                      data = json.loads(
+                          coverage_file.read_text(encoding="utf-8")
+                      )
+                      percentage = data["totals"]["percent_covered"]
+                      coverage_text = f"{percentage:.2f}%"
+                  except (ValueError, KeyError, TypeError):
+                      coverage_text = "Report could not be read"
 
-          with open(
-              Path.cwd() / "coverage.env",
-              "w",
+              author = (pr.get("author") or {}).get("login", "Unknown")
+              merged_by = (
+                  (pr.get("mergedBy") or {}).get("login", "Unknown")
+              )
+
+              lines.extend([
+                  f"### [#{number}: {pr['title']}]({pr['url']})",
+                  "",
+                  f"- **Source branch:** `{pr['headRefName']}`",
+                  f"- **Author:** @{author}",
+                  f"- **Merged by:** @{merged_by}",
+                  f"- **Unit test line coverage:** {coverage_text}",
+                  "",
+              ])
+
+          lines.extend([
+              "## Automated release actions",
+              "",
+              "- All listed eligible PRs were merged into `main`.",
+              "- The API patch version was incremented once for this batch.",
+              "- A single consolidated GitHub Release was created.",
+              "",
+              f"<!-- release-batch-cutoff: {__import__('os').environ['CUTOFF']} -->",
+          ])
+
+          Path("release-notes.md").write_text(
+              "\n".join(lines) + "\n",
               encoding="utf-8",
-          ) as file:
-              file.write(f"COVERAGE={percentage:.2f}\n")
-              file.write(f"COVERED={covered}\n")
-              file.write(f"STATEMENTS={statements}\n")
-              file.write(f"BRANCHES={covered_branches}\n")
-              file.write(f"TOTAL_BRANCHES={branches}\n")
+          )
+
+          print(Path("release-notes.md").read_text(encoding="utf-8"))
           PY
 
-          cat coverage.env >> "$GITHUB_ENV"
-          echo "available=true" >> "$GITHUB_OUTPUT"
-
-      - name: Set unavailable coverage defaults
-        if: steps.coverage.outputs.available != 'true'
-        run: |
-          echo "COVERAGE=Not available" >> "$GITHUB_ENV"
-          echo "COVERED=Not available" >> "$GITHUB_ENV"
-          echo "STATEMENTS=Not available" >> "$GITHUB_ENV"
-          echo "BRANCHES=Not available" >> "$GITHUB_ENV"
-          echo "TOTAL_BRANCHES=Not available" >> "$GITHUB_ENV"
-
       # --------------------------------------------------
-      # CHECKOUT MAIN
-      # --------------------------------------------------
-
-      - name: Checkout main
-        if: steps.eligible.outputs.result == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-
-      # --------------------------------------------------
-      # INCREMENT API VERSION
+      # INCREMENT API PATCH VERSION ONCE
       # --------------------------------------------------
 
       - name: Increment API patch version
-        if: steps.eligible.outputs.result == 'true'
+        if: steps.batch.outputs.count != '0'
         run: |
           set -euo pipefail
 
@@ -189,12 +338,16 @@ jobs:
           path = Path("beacon/conf/api_version.yml")
           content = path.read_text(encoding="utf-8")
 
-          pattern = r"^(api_version:\s*v)(\d+)\.(\d+)\.(\d+)(\s*)$"
+          pattern = (
+              r"^(api_version:\s*v)"
+              r"(\d+)\.(\d+)\.(\d+)(\s*)$"
+          )
+
           match = re.search(pattern, content, re.MULTILINE)
 
           if not match:
               raise SystemExit(
-                  f"Could not find a valid api_version in {path}"
+                  f"Invalid API version in {path}"
               )
 
           major = int(match.group(2))
@@ -215,7 +368,14 @@ jobs:
 
           path.write_text(updated, encoding="utf-8")
 
-          print(f"API version updated to {version}")
+          with open(
+              __import__("os").environ["GITHUB_ENV"],
+              "a",
+              encoding="utf-8",
+          ) as f:
+              f.write(f"VERSION={version}\n")
+
+          print(f"New API version: {version}")
           PY
 
       # --------------------------------------------------
@@ -223,84 +383,49 @@ jobs:
       # --------------------------------------------------
 
       - name: Commit and push version update
-        if: steps.eligible.outputs.result == 'true'
+        if: steps.batch.outputs.count != '0'
         run: |
           set -euo pipefail
 
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add beacon/conf/api_version.yml
 
-          if git diff --cached --quiet; then
-            echo "No API version changes to commit."
-            exit 1
-          fi
+          git commit \
+            -m "chore: bump API version to $VERSION"
 
-          VERSION=$(grep '^api_version:' beacon/conf/api_version.yml | awk '{print $2}')
-
-          git commit -m "chore: bump API version to $VERSION"
           git push origin HEAD:main
 
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "COMMIT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       # --------------------------------------------------
-      # CREATE RELEASE AND TAG
+      # CREATE ONE CONSOLIDATED RELEASE
       # --------------------------------------------------
 
-      - name: Create GitHub release and version tag
-        if: steps.eligible.outputs.result == 'true'
+      - name: Create consolidated GitHub Release
+        if: steps.batch.outputs.count != '0'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
         run: |
           set -euo pipefail
 
-          RELEASE_TITLE="Beacon PI $VERSION"
           RELEASE_DATE=$(date -u +"%Y-%m-%d")
 
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            echo "Release $VERSION already exists."
-            exit 1
-          fi
-
-          cat > release-notes.md <<EOF
-          ## Beacon PI $VERSION
-
-          **Release date:** $RELEASE_DATE
-
-          ### Automatic merge details
-
-          - **Merged PR:** [#$PR_NUMBER: $PR_TITLE]($PR_URL)
-          - **Source branch:** \`$PR_BRANCH\`
-          - **PR author:** @$PR_AUTHOR
-          - **Merged by:** @$MERGED_BY
-
-          ### Changes performed
-
-          - The eligible security or dependency pull request was merged into \`main\`.
-          - The API patch version was incremented automatically.
-          - The API version is now \`$VERSION\`.
-
-          ### Unit test results
-
-          - **Code coverage:** $COVERAGE
-          - **Covered statements:** $COVERED / $STATEMENTS
-          - **Covered branches:** $BRANCHES / $TOTAL_BRANCHES
-
-          The coverage information comes from the successful Unit Tests workflow run associated with this pull request.
-          EOF
+          {
+            echo "# Beacon PI $VERSION"
+            echo ""
+            echo "**Release date:** $RELEASE_DATE"
+            echo ""
+            cat release-notes.md
+          } > final-release-notes.md
 
           gh release create "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$COMMIT_SHA" \
-            --title "$RELEASE_TITLE" \
-            --notes-file release-notes.md
+            --title "Beacon PI $VERSION" \
+            --notes-file final-release-notes.md
 
-          echo "Created GitHub release: $RELEASE_TITLE"
-          echo "Version tag: $VERSION"
+          echo "Created consolidated release: Beacon PI $VERSION"
+          echo "Included PR count: ${{ steps.batch.outputs.count }}"
