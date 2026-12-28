@@ -161,6 +161,19 @@ jobs:
           docker ps -a
           exit 1
 
+      - name: Inspect Keycloak administrator bootstrap
+        run: |
+          echo "=== Keycloak startup messages ==="
+          docker logs idp 2>&1 | grep -Ei \
+            'bootstrap|admin|created|already exists|import|error' \
+            | tail -100 || true
+
+          echo "=== Keycloak admin-related environment ==="
+          docker exec idp printenv | grep '^KC_BOOTSTRAP_ADMIN_' || true
+
+          echo "=== Keycloak database configuration ==="
+          docker exec idp printenv | grep '^KC_DB' || true
+
       - name: Verify Keycloak administrator login
         run: |
           set -euo pipefail
