@@ -320,7 +320,6 @@ def write_report(
     lines = [
         "# Trivy automatic remediation report",
         "",
-        "Only HIGH and CRITICAL findings are included.",
         "Secret values and source-code excerpts are intentionally excluded.",
         "",
         "## Summary",
