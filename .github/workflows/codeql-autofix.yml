@@ -1,4 +1,3 @@
-
 name: Automatic CodeQL Autofix
 
 on:
@@ -188,9 +187,9 @@ jobs:
 
             PR_TITLE="Security: fix CodeQL alert #$ALERT_NUMBER"
 
-            # ----------------------------------------------
+            # ------------------------------------------------
             # Avoid duplicate open PRs
-            # ----------------------------------------------
+            # ------------------------------------------------
 
             echo "Checking for existing PR..."
 
@@ -212,9 +211,9 @@ jobs:
               continue
             fi
 
-            # ----------------------------------------------
+            # ------------------------------------------------
             # Generate Copilot Autofix
-            # ----------------------------------------------
+            # ------------------------------------------------
 
             echo "Requesting Copilot Autofix..."
 
@@ -229,9 +228,9 @@ jobs:
 
             echo "Initial Autofix status: $status"
 
-            # ----------------------------------------------
+            # ------------------------------------------------
             # Wait for Autofix generation
-            # ----------------------------------------------
+            # ------------------------------------------------
 
             result="$request"
 
@@ -281,9 +280,9 @@ jobs:
 
             echo "Autofix successfully generated."
 
-            # ----------------------------------------------
+            # ------------------------------------------------
             # Create a NEW branch from main
-            # ----------------------------------------------
+            # ------------------------------------------------
 
             BRANCH="codeql-autofix-alert-${ALERT_NUMBER}-${GITHUB_RUN_ID}"
 
@@ -316,9 +315,9 @@ jobs:
 
             echo "Branch created successfully."
 
-            # ----------------------------------------------
+            # ------------------------------------------------
             # Commit the generated Autofix
-            # ----------------------------------------------
+            # ------------------------------------------------
 
             echo "Committing Copilot Autofix..."
 
@@ -351,9 +350,9 @@ jobs:
 
             echo "Autofix committed successfully: $commit_sha"
 
-            # ----------------------------------------------
-            # Create PR with severity merge policy
-            # ----------------------------------------------
+            # ------------------------------------------------
+            # Create PR with standardized security merge policy
+            # ------------------------------------------------
 
             echo "Creating remediation PR..."
 
@@ -383,7 +382,7 @@ jobs:
 
           This PR was created automatically. GitHub auto-merge will still wait for required checks and reviews.
 
-          <!-- trivy-merge-delay-days: $MERGE_DELAY -->
+          <!-- security-merge-delay-days: $MERGE_DELAY -->
           EOF
           )"
 
