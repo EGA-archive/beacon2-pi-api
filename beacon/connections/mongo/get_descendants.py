@@ -119,14 +119,14 @@ def get_descendants_and_similarities():
             definitive_similarity_medium=definitive_similarity_high+definitive_similarity_medium
             definitive_similarity_low=definitive_similarity_medium+definitive_similarity_low
             print(f"\n===== {ontology_id}:{code} =====")
-            print('-----DESCENDANTS-----')
-            print(list_of_existing_descendants)
-            print('-----SIMILARITY_HIGH-----')
-            print(definitive_similarity_high)
-            print('-----SIMILARITY_MEDIUM-----')
-            print(definitive_similarity_medium)
-            print('-----SIMILARITY_LOW-----')
-            print(definitive_similarity_low)
+            print(
+                "Relationship summary - descendants: {}, similarity_high: {}, similarity_medium: {}, similarity_low: {}".format(
+                    len(list_of_existing_descendants),
+                    len(definitive_similarity_high),
+                    len(definitive_similarity_medium),
+                    len(definitive_similarity_low),
+                )
+            )
 
             dict={}
             if list_of_existing_descendants != [] or definitive_similarity_low != []:
