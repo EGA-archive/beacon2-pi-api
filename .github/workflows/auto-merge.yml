@@ -2,7 +2,7 @@ name: Security and Dependabot Auto Merge
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "* * * * *"
 
   workflow_dispatch:
 
