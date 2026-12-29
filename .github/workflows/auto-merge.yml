@@ -1,0 +1,355 @@
+name: Security and Dependabot Auto Merge
+
+on:
+  schedule:
+    - cron: "* * * * *"
+
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: security-automerge-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+
+  # ======================================================
+  # DEPENDABOT AUTO-MERGE
+  # ======================================================
+
+  dependabot-auto-merge:
+    name: Update and enable Dependabot auto-merge
+
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Process all open Dependabot PRs
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+
+        run: |
+          set -euo pipefail
+
+          PRS_FILE=$(mktemp)
+          trap 'rm -f "$PRS_FILE"' EXIT
+
+          gh pr list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --base main \
+            --limit 1000 \
+            --json number,author,isDraft,createdAt,title,body \
+            > "$PRS_FILE"
+
+          python - "$PRS_FILE" <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          repository = os.environ["REPOSITORY"]
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              prs = json.load(file)
+
+          delays = {
+              "critical": 0,
+              "high": 7,
+              "medium": 30,
+              "low": 90,
+          }
+
+          severity_rank = {
+              "low": 1,
+              "medium": 2,
+              "high": 3,
+              "critical": 4,
+          }
+
+          ghsa_pattern = re.compile(
+              r"GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}",
+              re.IGNORECASE
+          )
+
+          now = datetime.now(timezone.utc)
+
+          def gh(args):
+              return subprocess.run(
+                  ["gh"] + args,
+                  text=True,
+                  capture_output=True
+              )
+
+          def enable_auto_merge(number):
+              result = gh([
+                  "pr", "merge", str(number),
+                  "--repo", repository,
+                  "--auto", "--squash"
+              ])
+
+              if result.returncode == 0:
+                  print(f"PR #{number}: auto-merge enabled.")
+                  print(result.stdout)
+              else:
+                  print(
+                      f"::warning::PR #{number}: "
+                      "could not enable auto-merge."
+                  )
+                  print(result.stderr)
+
+          for pr in prs:
+
+              number = pr["number"]
+
+              if pr["author"]["login"] not in (
+                  "app/dependabot",
+                  "dependabot[bot]"
+              ):
+                  continue
+
+              if pr["isDraft"]:
+                  print(f"PR #{number}: draft. Skipping.")
+                  continue
+
+              print(f"\nProcessing Dependabot PR #{number}")
+
+              text = (
+                  (pr.get("title") or "") + "\n" +
+                  (pr.get("body") or "")
+              )
+
+              ghsa_ids = sorted({
+                  value.upper()
+                  for value in ghsa_pattern.findall(text)
+              })
+
+              # Ordinary updates, or security PRs without an
+              # identifiable advisory, receive immediate eligibility.
+              severity = "critical"
+
+              if not ghsa_ids:
+                  print(
+                      f"PR #{number}: no GHSA advisory identified. "
+                      "Immediate auto-merge eligibility."
+                  )
+
+              else:
+                  found_severities = []
+                  lookup_failed = False
+
+                  for ghsa in ghsa_ids:
+
+                      result = gh([
+                          "api",
+                          f"advisories/{ghsa}"
+                      ])
+
+                      if result.returncode != 0:
+                          print(
+                              f"PR #{number}: cannot retrieve {ghsa}. "
+                              "Using immediate eligibility."
+                          )
+                          lookup_failed = True
+                          break
+
+                      try:
+                          advisory = json.loads(result.stdout)
+                          value = advisory.get("severity", "").lower()
+
+                          if value not in delays:
+                              raise ValueError("Unknown severity")
+
+                          found_severities.append(value)
+
+                      except (ValueError, TypeError, json.JSONDecodeError):
+                          print(
+                              f"PR #{number}: invalid advisory severity. "
+                              "Using immediate eligibility."
+                          )
+                          lookup_failed = True
+                          break
+
+                  if not lookup_failed and found_severities:
+                      severity = max(
+                          found_severities,
+                          key=lambda value: severity_rank[value]
+                      )
+
+              delay_days = delays[severity]
+
+              created = datetime.fromisoformat(
+                  pr["createdAt"].replace("Z", "+00:00")
+              )
+
+              elapsed_days = (now.date() - created.date()).days
+
+              print(
+                  f"PR #{number}: severity={severity.upper()}, "
+                  f"delay={delay_days} days, "
+                  f"elapsed={elapsed_days} calendar days."
+              )
+
+              if elapsed_days < delay_days:
+                  print(
+                      f"PR #{number}: not eligible yet. "
+                      f"Waiting {delay_days - elapsed_days} more "
+                      "calendar days."
+                  )
+                  continue
+
+              # Update the PR branch.
+              update = gh([
+                  "api", "--method", "PUT",
+                  f"repos/{repository}/pulls/{number}/update-branch"
+              ])
+
+              if update.returncode == 0:
+                  print(f"PR #{number}: branch update requested.")
+              else:
+                  output = update.stderr + update.stdout
+
+                  if "There are no new commits on the base branch" in output:
+                      print(f"PR #{number}: branch already up to date.")
+                  else:
+                      print(
+                          f"::warning::PR #{number}: "
+                          f"branch update issue: {output}"
+                      )
+
+              # Enable auto-merge. GitHub waits for mandatory checks.
+              enable_auto_merge(number)
+
+          print("\nDependabot processing completed.")
+          PY
+
+  # ======================================================
+  # TRIVY AND CODEQL DELAYED AUTO-MERGE
+  # ======================================================
+
+  security-delayed-auto-merge:
+    name: Enable eligible Trivy and CodeQL auto-merge
+
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+
+      - name: Check and merge eligible security PRs
+        env:
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+
+        run: |
+          set -euo pipefail
+
+          echo "Checking security remediation PRs in $REPOSITORY"
+
+          PRS_FILE=$(mktemp)
+          trap 'rm -f "$PRS_FILE"' EXIT
+
+          gh pr list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --base main \
+            --limit 1000 \
+            --json number,createdAt,body,isDraft,headRefName \
+            > "$PRS_FILE"
+
+          python - "$PRS_FILE" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+          import os
+          from datetime import datetime, timezone
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              prs = json.load(file)
+
+          for pr in prs:
+              number = pr["number"]
+
+              if pr["isDraft"]:
+                  print(f"PR #{number}: draft. Skipping.")
+                  continue
+
+              branch = pr["headRefName"]
+
+              if branch == "security/trivy-auto-remediation":
+                  marker = "trivy-merge-delay-days"
+
+              elif re.fullmatch(r"codeql-autofix-alert-\d+-\d+", branch):
+                  marker = "security-merge-delay-days"
+
+              else:
+                  print(f"PR #{number}: unrelated source branch. Skipping.")
+                  continue
+
+              body = pr.get("body") or ""
+
+              match = re.search(
+                  rf"<!--\s*{re.escape(marker)}:\s*(-?\d+)\s*-->",
+                  body
+              )
+
+              if not match:
+                  print(f"PR #{number}: {marker} marker missing. Skipping.")
+                  continue
+
+              delay_days = int(match.group(1))
+
+              if delay_days < 0:
+                  print(f"PR #{number}: automatic merging disabled.")
+                  continue
+
+              created = datetime.fromisoformat(
+                  pr["createdAt"].replace("Z", "+00:00")
+              )
+
+              elapsed = (
+                  datetime.now(timezone.utc).date() - created.date()
+              ).days
+
+              if elapsed < delay_days:
+                  print(
+                      f"PR #{number}: waiting for {delay_days} days. "
+                      f"Elapsed: {elapsed} days."
+                  )
+                  continue
+
+              print(f"PR #{number}: enabling automatic merge.")
+
+              result = subprocess.run(
+                  [
+                      "gh", "pr", "merge", str(number),
+                      "--repo", os.environ["REPOSITORY"],
+                      "--auto", "--squash"
+                  ],
+                  text=True,
+                  capture_output=True
+              )
+
+              if result.returncode == 0:
+                  print(f"PR #{number}: auto-merge enabled.")
+                  print(result.stdout)
+              else:
+                  print(f"PR #{number}: unable to enable auto-merge.")
+                  print(result.stderr)
+
+          PY
