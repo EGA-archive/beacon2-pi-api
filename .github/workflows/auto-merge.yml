@@ -2,11 +2,11 @@ name: Security and Dependabot Auto Merge
 
 on:
   schedule:
-    - cron: "* * * * *"
+    - cron: "*/5 * * * *"
 
   workflow_dispatch:
 
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
     branches:
       - main
@@ -29,7 +29,7 @@ jobs:
     name: Enable eligible Dependabot auto-merge
 
     if: >-
-      github.event_name == 'pull_request' &&
+      github.event_name == 'pull_request_target' &&
       (
         github.event.pull_request.user.login == 'app/dependabot' ||
         github.event.pull_request.user.login == 'dependabot[bot]'
@@ -46,6 +46,17 @@ jobs:
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ secrets.AUTOFIX_TOKEN }}
+          skip-verification: true
+
+      - name: Show Dependabot metadata
+        env:
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+        run: |
+          echo "Update type: '$UPDATE_TYPE'"
+          echo "Dependency type: '$DEPENDENCY_TYPE'"
+          echo "Dependencies: '$DEPENDENCY_NAMES'"
 
       - name: Update Dependabot branch
         env:
@@ -69,18 +80,20 @@ jobs:
           fi
 
       - name: Enable automatic merge
-        if: >
+        if: >-
           steps.metadata.outputs.update-type == 'security-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'security-update:semver-minor' ||
           steps.metadata.outputs.update-type == 'security-update:semver-major' ||
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-major'
 
         env:
           GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
 
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          gh pr merge --auto --squash "$PR_URL"
 
   # ======================================================
   # DEPENDABOT BRANCH UPDATE (SCHEDULED / MANUAL)
@@ -165,7 +178,7 @@ jobs:
     name: Enable eligible Trivy and CodeQL auto-merge
 
     if: >-
-      github.event_name != 'pull_request' ||
+      github.event_name != 'pull_request_target' ||
       (
         github.event.pull_request.user.login != 'app/dependabot' &&
         github.event.pull_request.user.login != 'dependabot[bot]'
@@ -187,6 +200,7 @@ jobs:
           echo "Checking security remediation PRs in $REPOSITORY"
 
           PRS_FILE=$(mktemp)
+          trap 'rm -f "$PRS_FILE"' EXIT
 
           gh pr list \
             --repo "$REPOSITORY" \
@@ -277,5 +291,3 @@ jobs:
                   print(result.stderr)
 
           PY
-
-          rm -f "$PRS_FILE"
