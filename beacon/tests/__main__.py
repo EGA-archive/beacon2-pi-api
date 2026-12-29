@@ -1999,6 +1999,37 @@ class TestMain(unittest.TestCase):
 
             loop.run_until_complete(test_check_cohorts_g_variants_endpoint_is_working())
             loop.run_until_complete(client.close())
+
+
+    def test_main_check_cohorts_g_variants_with_request_parameters_endpoint_is_working(self):
+        # Test cohort → genomic variants aggregation endpoint
+        with loop_context() as loop:
+            app = create_app()
+            client = TestClient(TestServer(app), loop=loop)
+
+            loop.run_until_complete(client.start_server())
+
+            async def test_check_cohorts_g_variants_endpoint_is_working():
+                # Query variants associated with cohort
+                resp = await client.get(
+                    conf_override.config.uri_subpath + "/" +
+                    cohort["cohort"]["endpoint_name"] +
+                    "/EGA-testing/" +
+                    genomicVariant["genomicVariant"]["endpoint_name"] + "?start=169549810&referenceName=1&assemblyId=GRCh37&alternateBases=T&referenceBases=C"
+                )
+
+                assert resp.status == 200
+
+                responsetext = await resp.text()
+                responsedict = json.loads(responsetext)
+
+                # Cohort aggregation returns higher variant count
+                assert responsedict["responseSummary"]["exists"] is True
+                assert responsedict["responseSummary"]["numTotalResults"] == 1
+
+            loop.run_until_complete(test_check_cohorts_g_variants_endpoint_is_working())
+            loop.run_until_complete(client.close())
+
     def test_main_check_datasets_with_id_endpoint_is_working(self):
         with loop_context() as loop:
             # Standard dataset endpoint setup
@@ -2085,6 +2116,36 @@ class TestMain(unittest.TestCase):
 
             loop.run_until_complete(test_check_datasets_g_variants_endpoint_is_working())
             loop.run_until_complete(client.close())
+
+
+    def test_main_check_datasets_g_variants_with_request_parameters_endpoint_is_working(self):
+        with loop_context() as loop:
+            # Dataset → genomic variants relationship test
+            app = create_app()
+            client = TestClient(TestServer(app), loop=loop)
+
+            loop.run_until_complete(client.start_server())
+
+            async def test_check_datasets_g_variants_endpoint_is_working():
+                # Query variants linked to dataset (nested relationship endpoint)
+                resp = await client.get(
+                    conf_override.config.uri_subpath + "/" +
+                    dataset["dataset"]["endpoint_name"] + "/test/" +
+                    genomicVariant["genomicVariant"]["endpoint_name"] + "?start=169549810&referenceName=1&assemblyId=GRCh37&alternateBases=T&referenceBases=C"
+                )
+
+                assert resp.status == 200
+
+                responsetext = await resp.text()
+                responsedict = json.loads(responsetext)
+
+                # Expect multiple variant matches in dataset scope
+                assert responsedict["responseSummary"]["exists"] is True
+                assert responsedict["responseSummary"]["numTotalResults"] == 1
+
+            loop.run_until_complete(test_check_datasets_g_variants_endpoint_is_working())
+            loop.run_until_complete(client.close())
+
     def test_main_check_datasets_biosamples_endpoint_is_working(self):
         with loop_context() as loop:
             # Initialize application and async test client

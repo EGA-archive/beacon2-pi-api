@@ -1,0 +1,202 @@
+name: Trivy Automatic Remediation
+
+on:
+  schedule:
+    - cron: "* * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  security-events: write
+
+concurrency:
+  group: trivy-auto-remediation
+  cancel-in-progress: false
+
+jobs:
+  scan-and-remediate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # First scan: JSON report for the remediation script.
+      - name: Scan repository with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          format: json
+          output: trivy-results.json
+          exit-code: "0"
+
+      - name: Apply automatic remediation
+        run: |
+          python scripts/trivy_remediate.py \
+            --report trivy-results.json \
+            --output scripts/security-remediation-report.md
+
+      # Update the npm lockfile if package.json was changed.
+      - name: Update npm lockfile
+        if: hashFiles('adminui/package.json') != ''
+        working-directory: adminui
+        run: |
+          if [ -f package-lock.json ] && ! git diff --quiet -- package.json; then
+            npm install --package-lock-only --ignore-scripts
+          fi
+
+      - name: Verify npm dependencies and build
+        if: hashFiles('adminui/package.json') != ''
+        working-directory: adminui
+        continue-on-error: true
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --ignore-scripts
+          fi
+          npm run --if-present build
+
+      - name: Verify Python syntax
+        continue-on-error: true
+        run: |
+          python -m compileall -q scripts
+
+      # Scan again after remediation.
+      - name: Rescan repository with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: "0"
+
+      - name: Upload Trivy results to GitHub Code Scanning
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      # Only create a PR when actual source/dependency files changed.
+      - name: Check for remediation changes
+        id: changes
+        run: |
+          if git diff --quiet -- \
+            Dockerfile \
+            requirements.txt \
+            adminui/package.json \
+            adminui/package-lock.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No source changes to submit."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Remediation changes detected."
+          fi
+
+      - name: Create remediation pull request
+        id: create-pr
+        if: steps.changes.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.AUTOFIX_TOKEN }}
+          branch: security/trivy-auto-remediation
+          delete-branch: false
+          draft: false
+          title: "Security: automatic Trivy remediation"
+          commit-message: "security: apply automatic Trivy fixes"
+          body-path: scripts/security-remediation-report.md
+          add-paths: |
+            Dockerfile
+            requirements.txt
+            adminui/package.json
+            adminui/package-lock.json
+            scripts/security-remediation-report.md
+
+      - name: Update Trivy remediation branch
+        if: steps.create-pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "Updating Trivy remediation PR #$PR_NUMBER against main."
+
+          gh api \
+            --method PUT \
+            "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch"
+
+          echo "Trivy remediation branch update requested."
+
+      - name: Read automatic merge policy
+        id: policy
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          if [ ! -f scripts/security-remediation-report.md ]; then
+            echo "::warning::Remediation report not found. Automatic merging disabled."
+            echo "days=-1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DAYS=$(python - <<'PY'
+          import re
+          from pathlib import Path
+
+          report = Path(
+              "scripts/security-remediation-report.md"
+          ).read_text(encoding="utf-8")
+
+          match = re.search(
+              r"<!-- trivy-merge-delay-days:\s*(-?\d+)\s*-->",
+              report
+          )
+
+          print(match.group(1) if match else "-1")
+          PY
+          )
+
+          echo "days=$DAYS" >> "$GITHUB_OUTPUT"
+          echo "Automatic merge delay: $DAYS days"
+
+      - name: Enable immediate Critical auto-merge
+        if: |
+          steps.changes.outputs.changed == 'true' &&
+          steps.policy.outputs.days == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
+        run: |
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No pull request number was returned."
+            exit 1
+          fi
+
+          gh pr merge "$PR_NUMBER" --auto --squash
+
+      - name: Upload sanitized remediation report
+        if: always() && hashFiles('scripts/security-remediation-report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-remediation-report
+          path: scripts/security-remediation-report.md
+          retention-days: 14
