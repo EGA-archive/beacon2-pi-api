@@ -33,14 +33,24 @@ def formatting_field(self, line):
 
 
 class ConnectionsForm(forms.Form):
+    def _get_conf_path(self):
+        base_dir = os.path.realpath("/home/app/web/beacon/connections")
+        if os.path.isabs(self.dire) or os.path.sep in self.dire or (os.path.altsep and os.path.altsep in self.dire):
+            raise ValueError("Invalid connection directory")
+        conf_path = os.path.realpath(os.path.join(base_dir, self.dire, "conf.py"))
+        if os.path.commonpath([base_dir, conf_path]) != base_dir:
+            raise ValueError("Invalid connection directory")
+        return conf_path
+
     def __init__(self, *args, **kwargs):
         self.dire = kwargs.pop('dire')
         super(ConnectionsForm,self).__init__(*args,**kwargs)
 
         # assign a (computed, I assume) default value to the choice field
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py") as f:
+        conf_path = self._get_conf_path()
+        with open(conf_path) as f:
             lines = f.readlines()
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py", "r") as f:
+        with open(conf_path, "r") as f:
             for line in lines:
                 if 'database_host' in str(line):
                     placeholder = formatting_field(self, line)
