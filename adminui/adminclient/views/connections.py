@@ -7,6 +7,7 @@ from django.urls import resolve
 from adminbackend.forms.connections import ConnectionsForm, ChooseConnection, LinkConnection
 from beacon.conf.conf_override import config
 import subprocess
+import os
 from django.contrib.auth.decorators import login_required, permission_required
 
 import logging
@@ -124,9 +125,15 @@ def default_view(request):
                     Certificate = form.cleaned_data['Certificate']
                     CAFile = form.cleaned_data['CAFile']
                     Cluster = form.cleaned_data['Cluster']
-                    with open("/home/app/web/beacon/connections/"+form.dire+"/conf.py") as f:
+                    base_dir = os.path.realpath("/home/app/web/beacon/connections")
+                    if os.path.isabs(form.dire) or os.path.sep in form.dire or (os.path.altsep and os.path.altsep in form.dire):
+                        return HttpResponseBadRequest("Invalid connection directory")
+                    conf_path = os.path.realpath(os.path.join(base_dir, form.dire, "conf.py"))
+                    if os.path.commonpath([base_dir, conf_path]) != base_dir:
+                        return HttpResponseBadRequest("Invalid connection directory")
+                    with open(conf_path) as f:
                         lines = f.readlines()
-                    with open("/home/app/web/beacon/connections/"+form.dire+"/conf.py", "w") as f:
+                    with open(conf_path, "w") as f:
                         new_lines =''
                         for line in lines:
                             if 'database_host' in str(line):
