@@ -112,12 +112,11 @@ jobs:
             --json number,author,headRepository)
 
           mapfile -t PR_NUMBERS < <(
-            jq -r \
-              --arg repository "$REPOSITORY" \
-              '.[] |
-                select(.author.login == "dependabot[bot]") |
-                select(.headRepository.nameWithOwner == $repository) |
-                .number' <<< "$PRS"
+            jq -r '
+              .[] |
+              select(.author.login == "dependabot[bot]") |
+              .number
+            ' <<< "$PRS"
           )
 
           echo "Found ${#PR_NUMBERS[@]} Dependabot PRs."
