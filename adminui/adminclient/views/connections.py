@@ -8,11 +8,32 @@ from adminbackend.forms.connections import ConnectionsForm, ChooseConnection, Li
 from beacon.conf.conf_override import config
 import subprocess
 from django.contrib.auth.decorators import login_required, permission_required
+import os
+from cryptography.fernet import Fernet
 
 import logging
 
 complete_module='beacon.connections.'+config.query_budget_database
 import importlib
+
+
+def _get_connections_fernet():
+    key = os.environ.get("BEACON_CONNECTIONS_KEY")
+    if not key:
+        raise ValueError("Missing BEACON_CONNECTIONS_KEY for connection password encryption")
+    return Fernet(key.encode() if isinstance(key, str) else key)
+
+
+def _encrypt_password(password):
+    if password is None:
+        return ""
+    return _get_connections_fernet().encrypt(password.encode()).decode()
+
+
+def _decrypt_password(password):
+    if not password:
+        return password
+    return _get_connections_fernet().decrypt(password.encode()).decode()
 module = importlib.import_module(complete_module, package=None)
 
 LOG = logging.getLogger(__name__)
@@ -140,9 +161,9 @@ def default_view(request):
                             elif 'username' in str(line):
                                 new_lines+="username="+'"'+User+'"'+"\n"
                             elif 'database_password' in str(line):
-                                new_lines+="database_password="+'"'+Password+'"'+"\n"
+                                new_lines+="database_password="+'"'+_encrypt_password(Password)+'"'+"\n"
                             elif 'password' in str(line):
-                                new_lines+="password="+'"'+Password+'"'+"\n"
+                                new_lines+="password="+'"'+_encrypt_password(Password)+'"'+"\n"
                             elif 'database_name' in str(line):
                                 new_lines+="database_name="+'"'+Name+'"'+"\n"
                             elif 'database_auth_source' in str(line):
@@ -166,6 +187,11 @@ def default_view(request):
                         Port = form.cleaned_data['Port']
                         User = form.cleaned_data['User']
                         Password = form.cleaned_data['Password']
+                        try:
+                            Password = _decrypt_password(Password)
+                        except Exception:
+                            # Backward compatibility: allow plaintext values during transition.
+                            pass
                         Name = form.cleaned_data['Name']
                         Auth = form.cleaned_data['Auth']
                         Certificate = form.cleaned_data['Certificate']
