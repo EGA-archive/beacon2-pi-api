@@ -30,7 +30,10 @@ jobs:
 
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (
+        github.event.pull_request.user.login == 'app/dependabot' ||
+        github.event.pull_request.user.login == 'dependabot[bot]'
+      ) &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository
 
@@ -94,33 +97,65 @@ jobs:
 
     steps:
 
-      - name: Diagnose open pull requests
+      - name: Find and update Dependabot branches
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+
         run: |
           set -euo pipefail
 
-          echo "Repository: $REPOSITORY"
+          echo "Finding open Dependabot PRs targeting main."
 
-          echo "All open PRs targeting main:"
-          gh pr list \
+          PRS=$(gh pr list \
             --repo "$REPOSITORY" \
             --state open \
             --base main \
-            --limit 100 \
-            --json number,title,author,headRefName \
-            --jq '.[] | "\(.number) | \(.author.login) | \(.headRefName) | \(.title)"'
+            --limit 1000 \
+            --json number,author,headRepository)
 
-          echo ""
-          echo "Dependabot-authored PRs:"
-          gh pr list \
-            --repo "$REPOSITORY" \
-            --state open \
-            --base main \
-            --author "app/dependabot" \
-            --limit 100 \
-            --json number,title,author,headRefName
+          mapfile -t PR_NUMBERS < <(
+            jq -r '
+              .[] |
+              select(
+                .author.login == "app/dependabot" or
+                .author.login == "dependabot[bot]"
+              ) |
+              .number
+            ' <<< "$PRS"
+          )
+
+          echo "Found ${#PR_NUMBERS[@]} Dependabot PRs."
+
+          FAILED=0
+
+          for PR_NUMBER in "${PR_NUMBERS[@]}"; do
+
+            echo ""
+            echo "Updating Dependabot PR #$PR_NUMBER"
+
+            if OUTPUT=$(gh api --method PUT \
+              "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
+              2>&1); then
+
+              echo "Update requested."
+
+            elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
+
+              echo "Branch already up to date."
+
+            else
+
+              echo "::warning::Could not update PR #$PR_NUMBER: $OUTPUT"
+              FAILED=1
+
+            fi
+
+          done
+
+          if [[ "$FAILED" -ne 0 ]]; then
+            echo "::warning::One or more Dependabot branches could not be updated."
+          fi
 
   # ======================================================
   # TRIVY AND CODEQL DELAYED AUTO-MERGE
@@ -128,10 +163,13 @@ jobs:
 
   security-delayed-auto-merge:
     name: Enable eligible Trivy and CodeQL auto-merge
-
+    
     if: >-
       github.event_name != 'pull_request' ||
-      github.event.pull_request.user.login != 'dependabot[bot]'
+      (
+        github.event.pull_request.user.login != 'app/dependabot' &&
+        github.event.pull_request.user.login != 'dependabot[bot]'
+      )
 
     runs-on: ubuntu-latest
     timeout-minutes: 10
