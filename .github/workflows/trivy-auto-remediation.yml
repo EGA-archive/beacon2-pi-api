@@ -136,7 +136,7 @@ jobs:
       - name: Update Trivy remediation branch
         if: steps.create-pr.outputs.pull-request-number != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
           REPOSITORY: ${{ github.repository }}
         run: |
@@ -183,7 +183,7 @@ jobs:
           steps.changes.outputs.changed == 'true' &&
           steps.policy.outputs.days == '0'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           PR_NUMBER: ${{ steps.create-pr.outputs.pull-request-number }}
         run: |
           if [ -z "$PR_NUMBER" ]; then
