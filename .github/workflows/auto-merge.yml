@@ -87,13 +87,17 @@ jobs:
 
           echo "Checking security remediation PRs in $REPOSITORY"
 
-          PRS=$(gh pr list \
+          PRS_FILE=$(mktemp)
+
+          gh pr list \
             --repo "$REPOSITORY" \
             --state open \
             --base main \
-            --json number,createdAt,body,isDraft,baseRefName,headRefName)
+            --limit 1000 \
+            --json number,createdAt,body,isDraft,baseRefName,headRefName \
+            > "$PRS_FILE"
 
-          python - "$PRS" <<'PY'
+          python - "$PRS_FILE" <<'PY'
           import json
           import re
           import subprocess
@@ -101,7 +105,8 @@ jobs:
           import os
           from datetime import datetime, timezone
 
-          prs = json.loads(sys.argv[1])
+          with open(sys.argv[1], encoding="utf-8") as file:
+              prs = json.load(file)
 
           if not prs:
               print("No matching open security PRs targeting main.")
