@@ -58,7 +58,12 @@ async def _graceful_shutdown(app, LOG, runner, stop_event=None):
 
 # List that will trigger the hot-reload of the app in case any is modified
 
-PATHS_TO_RESTART = [
+DISABLE_CONFIG_WATCHER = (
+    os.getenv("BEACON_DISABLE_CONFIG_WATCHER", "false").lower()
+    in ("true", "1", "yes")
+)
+
+PATHS_TO_RESTART = [] if DISABLE_CONFIG_WATCHER else [
     "/beacon/conf/conf.py",
     "/beacon/conf/conf_default.py",
     "/beacon/models",
@@ -150,4 +155,12 @@ async def config_watcher(app, new_initial_times, paths_to_restart=PATHS_TO_RESTA
             return  # stop watcher after detecting a change
 
 async def on_startup(app):
-    app["config_watcher"] = asyncio.create_task(config_watcher(app, {}))
+    if os.getenv("BEACON_DISABLE_CONFIG_WATCHER", "false").lower() in (
+        "true", "1", "yes"
+    ):
+        app["logger"].info("Configuration watcher disabled")
+        return
+
+    app["config_watcher"] = asyncio.create_task(
+        config_watcher(app, {})
+    )
