@@ -17,7 +17,7 @@ concurrency:
 jobs:
 
   # ======================================================
-  # DEPENDABOT AUTO-MERGE (SCHEDULED / MANUAL)
+  # DEPENDABOT AUTO-MERGE
   # ======================================================
 
   dependabot-auto-merge:
@@ -28,10 +28,11 @@ jobs:
       github.event_name == 'workflow_dispatch'
 
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
 
-      - name: Find, update and enable auto-merge
+      - name: Process all open Dependabot PRs
         env:
           GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -39,75 +40,199 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Finding open Dependabot PRs targeting main."
+          PRS_FILE=$(mktemp)
+          trap 'rm -f "$PRS_FILE"' EXIT
 
-          PRS=$(gh pr list \
+          gh pr list \
             --repo "$REPOSITORY" \
             --state open \
             --base main \
             --limit 1000 \
-            --json number,author,isDraft)
+            --json number,author,isDraft,createdAt,title,body \
+            > "$PRS_FILE"
 
-          mapfile -t PR_NUMBERS < <(
-            jq -r '
-              .[] |
-              select(
-                (.author.login == "app/dependabot" or
-                 .author.login == "dependabot[bot]") and
-                (.isDraft == false)
-              ) |
-              .number
-            ' <<< "$PRS"
+          python - "$PRS_FILE" <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+
+          repository = os.environ["REPOSITORY"]
+
+          with open(sys.argv[1], encoding="utf-8") as file:
+              prs = json.load(file)
+
+          delays = {
+              "critical": 0,
+              "high": 7,
+              "medium": 30,
+              "low": 90,
+          }
+
+          severity_rank = {
+              "low": 1,
+              "medium": 2,
+              "high": 3,
+              "critical": 4,
+          }
+
+          ghsa_pattern = re.compile(
+              r"GHSA-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}",
+              re.IGNORECASE
           )
 
-          echo "Found ${#PR_NUMBERS[@]} eligible Dependabot PRs."
+          now = datetime.now(timezone.utc)
 
-          for PR_NUMBER in "${PR_NUMBERS[@]}"; do
+          def gh(args):
+              return subprocess.run(
+                  ["gh"] + args,
+                  text=True,
+                  capture_output=True
+              )
 
-            echo ""
-            echo "=========================================="
-            echo "Processing Dependabot PR #$PR_NUMBER"
-            echo "=========================================="
+          def enable_auto_merge(number):
+              result = gh([
+                  "pr", "merge", str(number),
+                  "--repo", repository,
+                  "--auto", "--squash"
+              ])
 
-            # Update branch if necessary.
-            if OUTPUT=$(gh api --method PUT \
-              "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
-              2>&1); then
+              if result.returncode == 0:
+                  print(f"PR #{number}: auto-merge enabled.")
+                  print(result.stdout)
+              else:
+                  print(
+                      f"::warning::PR #{number}: "
+                      "could not enable auto-merge."
+                  )
+                  print(result.stderr)
 
-              echo "Branch update requested."
+          for pr in prs:
 
-            elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
+              number = pr["number"]
 
-              echo "Branch already up to date."
+              if pr["author"]["login"] not in (
+                  "app/dependabot",
+                  "dependabot[bot]"
+              ):
+                  continue
 
-            else
+              if pr["isDraft"]:
+                  print(f"PR #{number}: draft. Skipping.")
+                  continue
 
-              echo "::warning::Could not update PR #$PR_NUMBER: $OUTPUT"
-              echo "Continuing with auto-merge."
+              print(f"\nProcessing Dependabot PR #{number}")
 
-            fi
+              text = (
+                  (pr.get("title") or "") + "\n" +
+                  (pr.get("body") or "")
+              )
 
-            # Enable auto-merge.
-            if OUTPUT=$(gh pr merge "$PR_NUMBER" \
-              --repo "$REPOSITORY" \
-              --auto \
-              --squash \
-              2>&1); then
+              ghsa_ids = sorted({
+                  value.upper()
+                  for value in ghsa_pattern.findall(text)
+              })
 
-              echo "PR #$PR_NUMBER: auto-merge enabled."
-              echo "$OUTPUT"
+              # Ordinary updates, or security PRs without an
+              # identifiable advisory, receive immediate eligibility.
+              severity = "critical"
 
-            else
+              if not ghsa_ids:
+                  print(
+                      f"PR #{number}: no GHSA advisory identified. "
+                      "Immediate auto-merge eligibility."
+                  )
 
-              echo "::warning::Could not enable auto-merge for PR #$PR_NUMBER."
-              echo "$OUTPUT"
+              else:
+                  found_severities = []
+                  lookup_failed = False
 
-            fi
+                  for ghsa in ghsa_ids:
 
-          done
+                      result = gh([
+                          "api",
+                          f"advisories/{ghsa}"
+                      ])
 
-          echo ""
-          echo "Dependabot processing completed."
+                      if result.returncode != 0:
+                          print(
+                              f"PR #{number}: cannot retrieve {ghsa}. "
+                              "Using immediate eligibility."
+                          )
+                          lookup_failed = True
+                          break
+
+                      try:
+                          advisory = json.loads(result.stdout)
+                          value = advisory.get("severity", "").lower()
+
+                          if value not in delays:
+                              raise ValueError("Unknown severity")
+
+                          found_severities.append(value)
+
+                      except (ValueError, TypeError, json.JSONDecodeError):
+                          print(
+                              f"PR #{number}: invalid advisory severity. "
+                              "Using immediate eligibility."
+                          )
+                          lookup_failed = True
+                          break
+
+                  if not lookup_failed and found_severities:
+                      severity = max(
+                          found_severities,
+                          key=lambda value: severity_rank[value]
+                      )
+
+              delay_days = delays[severity]
+
+              created = datetime.fromisoformat(
+                  pr["createdAt"].replace("Z", "+00:00")
+              )
+
+              elapsed_days = (now.date() - created.date()).days
+
+              print(
+                  f"PR #{number}: severity={severity.upper()}, "
+                  f"delay={delay_days} days, "
+                  f"elapsed={elapsed_days} calendar days."
+              )
+
+              if elapsed_days < delay_days:
+                  print(
+                      f"PR #{number}: not eligible yet. "
+                      f"Waiting {delay_days - elapsed_days} more "
+                      "calendar days."
+                  )
+                  continue
+
+              # Update the PR branch.
+              update = gh([
+                  "api", "--method", "PUT",
+                  f"repos/{repository}/pulls/{number}/update-branch"
+              ])
+
+              if update.returncode == 0:
+                  print(f"PR #{number}: branch update requested.")
+              else:
+                  output = update.stderr + update.stdout
+
+                  if "There are no new commits on the base branch" in output:
+                      print(f"PR #{number}: branch already up to date.")
+                  else:
+                      print(
+                          f"::warning::PR #{number}: "
+                          f"branch update issue: {output}"
+                      )
+
+              # Enable auto-merge. GitHub waits for mandatory checks.
+              enable_auto_merge(number)
+
+          print("\nDependabot processing completed.")
+          PY
 
   # ======================================================
   # TRIVY AND CODEQL DELAYED AUTO-MERGE
@@ -198,13 +323,13 @@ jobs:
               )
 
               elapsed = (
-                  datetime.now(timezone.utc) - created
-              ).total_seconds() / 86400
+                  datetime.now(timezone.utc).date() - created.date()
+              ).days
 
               if elapsed < delay_days:
                   print(
                       f"PR #{number}: waiting for {delay_days} days. "
-                      f"Elapsed: {elapsed:.1f} days."
+                      f"Elapsed: {elapsed} days."
                   )
                   continue
 
