@@ -12,6 +12,25 @@ sh.setLevel('NOTSET')
 sh.setFormatter(formatter)
 LOG.addHandler(sh)
 
+CONNECTIONS_BASE_DIR = "/home/app/web/beacon/connections"
+
+def get_safe_connection_conf_path(directory_name):
+    if not directory_name or os.path.sep in directory_name or directory_name in ('.', '..'):
+        raise ValueError("Invalid connection directory")
+
+    allowed_dirs = [
+        d for d in os.listdir(CONNECTIONS_BASE_DIR)
+        if os.path.isdir(os.path.join(CONNECTIONS_BASE_DIR, d))
+    ]
+    if directory_name not in allowed_dirs:
+        raise ValueError("Unknown connection directory")
+
+    base_real = os.path.realpath(CONNECTIONS_BASE_DIR)
+    conf_path = os.path.realpath(os.path.join(base_real, directory_name, "conf.py"))
+    if os.path.commonpath([base_real, conf_path]) != base_real:
+        raise ValueError("Unsafe connection path")
+    return conf_path
+
 def formatting_field(self, line):
     linestring=str(line)
     splitted_line=linestring.split("=")
@@ -37,10 +56,12 @@ class ConnectionsForm(forms.Form):
         self.dire = kwargs.pop('dire')
         super(ConnectionsForm,self).__init__(*args,**kwargs)
 
+        conf_path = get_safe_connection_conf_path(self.dire)
+
         # assign a (computed, I assume) default value to the choice field
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py") as f:
+        with open(conf_path) as f:
             lines = f.readlines()
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py", "r") as f:
+        with open(conf_path, "r") as f:
             for line in lines:
                 if 'database_host' in str(line):
                     placeholder = formatting_field(self, line)
