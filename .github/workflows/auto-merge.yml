@@ -3,7 +3,9 @@ name: Security and Dependabot Auto Merge
 on:
   schedule:
     - cron: "* * * * *"
+
   workflow_dispatch:
+
   pull_request:
     types: [opened, synchronize, reopened]
     branches:
@@ -18,17 +20,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
+  # ======================================================
+  # DEPENDABOT AUTO-MERGE (PR EVENTS)
+  # ======================================================
+
   dependabot-auto-merge:
     name: Enable eligible Dependabot auto-merge
+
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (
+        github.event.pull_request.user.login == 'app/dependabot' ||
+        github.event.pull_request.user.login == 'dependabot[bot]'
+      ) &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository
 
     runs-on: ubuntu-latest
 
     steps:
+
       - name: Fetch Dependabot metadata
         id: metadata
         uses: dependabot/fetch-metadata@v3
@@ -47,15 +59,17 @@ jobs:
             "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
             2>&1); then
             echo "Dependabot branch update requested."
+
           elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
             echo "::notice::Dependabot PR is already up to date. Continuing."
+
           else
             echo "::error::$OUTPUT"
             exit 1
           fi
 
       - name: Enable automatic merge
-        if: >-
+        if: >
           steps.metadata.outputs.update-type == 'security-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'security-update:semver-minor' ||
           steps.metadata.outputs.update-type == 'security-update:semver-major' ||
@@ -66,22 +80,107 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
 
+        run: gh pr merge --auto --squash "$PR_URL"
+
+  # ======================================================
+  # DEPENDABOT BRANCH UPDATE (SCHEDULED / MANUAL)
+  # ======================================================
+
+  dependabot-scheduled-branch-update:
+    name: Update open Dependabot branches
+
+    if: >-
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
+
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Find and update Dependabot branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+
         run: |
-          gh pr merge --auto --squash "$PR_URL"
+          set -euo pipefail
+
+          echo "Finding open Dependabot PRs targeting main."
+
+          PRS=$(gh pr list \
+            --repo "$REPOSITORY" \
+            --state open \
+            --base main \
+            --limit 1000 \
+            --json number,author,headRepository)
+
+          mapfile -t PR_NUMBERS < <(
+            jq -r '
+              .[] |
+              select(
+                .author.login == "app/dependabot" or
+                .author.login == "dependabot[bot]"
+              ) |
+              .number
+            ' <<< "$PRS"
+          )
+
+          echo "Found ${#PR_NUMBERS[@]} Dependabot PRs."
+
+          FAILED=0
+
+          for PR_NUMBER in "${PR_NUMBERS[@]}"; do
+
+            echo ""
+            echo "Updating Dependabot PR #$PR_NUMBER"
+
+            if OUTPUT=$(gh api --method PUT \
+              "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
+              2>&1); then
+
+              echo "Update requested."
+
+            elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
+
+              echo "Branch already up to date."
+
+            else
+
+              echo "::warning::Could not update PR #$PR_NUMBER: $OUTPUT"
+              FAILED=1
+
+            fi
+
+          done
+
+          if [[ "$FAILED" -ne 0 ]]; then
+            echo "::warning::One or more Dependabot branches could not be updated."
+          fi
+
+  # ======================================================
+  # TRIVY AND CODEQL DELAYED AUTO-MERGE
+  # ======================================================
 
   security-delayed-auto-merge:
     name: Enable eligible Trivy and CodeQL auto-merge
-    if: github.event_name != 'pull_request' ||
+    
+    if: >-
+      github.event_name != 'pull_request' ||
+      (
+        github.event.pull_request.user.login != 'app/dependabot' &&
         github.event.pull_request.user.login != 'dependabot[bot]'
+      )
 
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
+
       - name: Check and merge eligible security PRs
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+
         run: |
           set -euo pipefail
 
@@ -108,15 +207,11 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as file:
               prs = json.load(file)
 
-          if not prs:
-              print("No matching open security PRs targeting main.")
-              sys.exit(0)
-
           for pr in prs:
               number = pr["number"]
 
-              if pr["baseRefName"] != "main":
-                  print(f"PR #{number}: not targeting main. Skipping.")
+              if pr["isDraft"]:
+                  print(f"PR #{number}: draft. Skipping.")
                   continue
 
               branch = pr["headRefName"]
@@ -129,10 +224,6 @@ jobs:
 
               else:
                   print(f"PR #{number}: unrelated source branch. Skipping.")
-                  continue
-
-              if pr["isDraft"]:
-                  print(f"PR #{number}: still a draft. Skipping.")
                   continue
 
               body = pr.get("body") or ""
@@ -152,46 +243,39 @@ jobs:
                   print(f"PR #{number}: automatic merging disabled.")
                   continue
 
-              created_at = datetime.fromisoformat(
+              created = datetime.fromisoformat(
                   pr["createdAt"].replace("Z", "+00:00")
               )
 
-              elapsed_days = (
-                  datetime.now(timezone.utc) - created_at
+              elapsed = (
+                  datetime.now(timezone.utc) - created
               ).total_seconds() / 86400
 
-              print(
-                  f"PR #{number} ({branch}): {elapsed_days:.2f} days old; "
-                  f"required delay: {delay_days} days."
-              )
-
-              if elapsed_days < delay_days:
-                  print(f"PR #{number}: waiting for eligibility.")
+              if elapsed < delay_days:
+                  print(
+                      f"PR #{number}: waiting for {delay_days} days. "
+                      f"Elapsed: {elapsed:.1f} days."
+                  )
                   continue
 
-              print(f"PR #{number}: enabling GitHub auto-merge.")
+              print(f"PR #{number}: enabling automatic merge.")
 
               result = subprocess.run(
                   [
                       "gh", "pr", "merge", str(number),
                       "--repo", os.environ["REPOSITORY"],
-                      "--auto",
-                      "--squash"
+                      "--auto", "--squash"
                   ],
-                  capture_output=True,
-                  text=True
+                  text=True,
+                  capture_output=True
               )
 
-              if result.returncode != 0:
-                  print(f"PR #{number}: could not enable auto-merge.")
-                  if result.stdout:
-                      print(result.stdout)
-                  if result.stderr:
-                      print(result.stderr)
-                  continue
+              if result.returncode == 0:
+                  print(f"PR #{number}: auto-merge enabled.")
+              else:
+                  print(f"PR #{number}: unable to enable auto-merge.")
+                  print(result.stderr)
 
-              if result.stdout:
-                  print(result.stdout)
-
-              print(f"PR #{number}: auto-merge enabled.")
           PY
+
+          rm -f "$PRS_FILE"
