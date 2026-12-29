@@ -1,5 +1,5 @@
 aiohttp==3.13.4
-aiohttp-cors==0.7.0
+aiohttp-cors==0.8.1
 aiohttp-middlewares==2.4.0
 aiohttp-jinja2==1.5
 aiohttp-session==2.9.0
