@@ -31,7 +31,7 @@ jobs:
       - name: Find alerts and create remediation PRs
         env:
           AUTOFIX_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
-          OWNER: costero-e
+          OWNER: EGA-archive
           REPO: beacon2-pi-api
           API: https://api.github.com
           API_VERSION: "2026-03-10"
