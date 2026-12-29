@@ -16,7 +16,7 @@ pyopenssl==26.0.0
 coverage==7.6.0
 StrEnum==0.4.7
 pyhumps==3.8.0
-paramiko==2.7.2
+paramiko==5.0.0
 six==1.16.0
 progressbar==2.5
 tqdm==4.62.3
