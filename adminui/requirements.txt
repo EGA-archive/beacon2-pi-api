@@ -3,7 +3,7 @@ aiohttp-cors==0.7.0
 aiohttp-middlewares==2.4.0
 aiohttp-jinja2==1.6
 aiohttp-session==2.9.0
-PyJWT==2.15.0
+PyJWT==2.15.1
 cryptography==50.0.0
 python-dotenv==1.2.2
 jsonschema==4.26.0
