@@ -1,4 +1,3 @@
-```yaml
 name: Security and Dependabot Auto Merge
 
 on:
@@ -354,4 +353,3 @@ jobs:
                   print(result.stderr)
 
           PY
-```
