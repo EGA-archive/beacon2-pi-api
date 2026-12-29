@@ -6,101 +6,22 @@ on:
 
   workflow_dispatch:
 
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches:
-      - main
-
 permissions:
   contents: write
   pull-requests: write
 
 concurrency:
-  group: security-automerge-${{ github.event.pull_request.number || github.ref }}
+  group: security-automerge-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
 
   # ======================================================
-  # DEPENDABOT AUTO-MERGE (PR EVENTS)
+  # DEPENDABOT AUTO-MERGE (SCHEDULED / MANUAL)
   # ======================================================
 
   dependabot-auto-merge:
-    name: Enable eligible Dependabot auto-merge
-
-    if: >-
-      github.event_name == 'pull_request_target' &&
-      (
-        github.event.pull_request.user.login == 'app/dependabot' ||
-        github.event.pull_request.user.login == 'dependabot[bot]'
-      ) &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-
-    runs-on: ubuntu-latest
-
-    steps:
-
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: ${{ secrets.AUTOFIX_TOKEN }}
-          skip-verification: true
-
-      - name: Show Dependabot metadata
-        env:
-          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
-          DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
-        run: |
-          echo "Update type: '$UPDATE_TYPE'"
-          echo "Dependency type: '$DEPENDENCY_TYPE'"
-          echo "Dependencies: '$DEPENDENCY_NAMES'"
-
-      - name: Update Dependabot branch
-        env:
-          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          echo "Checking whether Dependabot PR #$PR_NUMBER needs updating."
-
-          if OUTPUT=$(gh api --method PUT \
-            "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
-            2>&1); then
-            echo "Dependabot branch update requested."
-
-          elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
-            echo "::notice::Dependabot PR is already up to date. Continuing."
-
-          else
-            echo "::error::$OUTPUT"
-            exit 1
-          fi
-
-      - name: Enable automatic merge
-        if: >-
-          steps.metadata.outputs.update-type == 'security-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'security-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'security-update:semver-major' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-major'
-
-        env:
-          GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-
-        run: |
-          gh pr merge --auto --squash "$PR_URL"
-
-  # ======================================================
-  # DEPENDABOT BRANCH UPDATE (SCHEDULED / MANUAL)
-  # ======================================================
-
-  dependabot-scheduled-branch-update:
-    name: Update open Dependabot branches
+    name: Update and enable Dependabot auto-merge
 
     if: >-
       github.event_name == 'schedule' ||
@@ -110,7 +31,7 @@ jobs:
 
     steps:
 
-      - name: Find and update Dependabot branches
+      - name: Find, update and enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -125,33 +46,35 @@ jobs:
             --state open \
             --base main \
             --limit 1000 \
-            --json number,author,headRepository)
+            --json number,author,isDraft)
 
           mapfile -t PR_NUMBERS < <(
             jq -r '
               .[] |
               select(
-                .author.login == "app/dependabot" or
-                .author.login == "dependabot[bot]"
+                (.author.login == "app/dependabot" or
+                 .author.login == "dependabot[bot]") and
+                (.isDraft == false)
               ) |
               .number
             ' <<< "$PRS"
           )
 
-          echo "Found ${#PR_NUMBERS[@]} Dependabot PRs."
-
-          FAILED=0
+          echo "Found ${#PR_NUMBERS[@]} eligible Dependabot PRs."
 
           for PR_NUMBER in "${PR_NUMBERS[@]}"; do
 
             echo ""
-            echo "Updating Dependabot PR #$PR_NUMBER"
+            echo "=========================================="
+            echo "Processing Dependabot PR #$PR_NUMBER"
+            echo "=========================================="
 
+            # Update branch if necessary.
             if OUTPUT=$(gh api --method PUT \
               "repos/$REPOSITORY/pulls/$PR_NUMBER/update-branch" \
               2>&1); then
 
-              echo "Update requested."
+              echo "Branch update requested."
 
             elif echo "$OUTPUT" | grep -Fq "There are no new commits on the base branch"; then
 
@@ -160,15 +83,31 @@ jobs:
             else
 
               echo "::warning::Could not update PR #$PR_NUMBER: $OUTPUT"
-              FAILED=1
+              echo "Continuing with auto-merge."
+
+            fi
+
+            # Enable auto-merge.
+            if OUTPUT=$(gh pr merge "$PR_NUMBER" \
+              --repo "$REPOSITORY" \
+              --auto \
+              --squash \
+              2>&1); then
+
+              echo "PR #$PR_NUMBER: auto-merge enabled."
+              echo "$OUTPUT"
+
+            else
+
+              echo "::warning::Could not enable auto-merge for PR #$PR_NUMBER."
+              echo "$OUTPUT"
 
             fi
 
           done
 
-          if [[ "$FAILED" -ne 0 ]]; then
-            echo "::warning::One or more Dependabot branches could not be updated."
-          fi
+          echo ""
+          echo "Dependabot processing completed."
 
   # ======================================================
   # TRIVY AND CODEQL DELAYED AUTO-MERGE
@@ -178,11 +117,8 @@ jobs:
     name: Enable eligible Trivy and CodeQL auto-merge
 
     if: >-
-      github.event_name != 'pull_request_target' ||
-      (
-        github.event.pull_request.user.login != 'app/dependabot' &&
-        github.event.pull_request.user.login != 'dependabot[bot]'
-      )
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch'
 
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -207,7 +143,7 @@ jobs:
             --state open \
             --base main \
             --limit 1000 \
-            --json number,createdAt,body,isDraft,baseRefName,headRefName \
+            --json number,createdAt,body,isDraft,headRefName \
             > "$PRS_FILE"
 
           python - "$PRS_FILE" <<'PY'
@@ -286,6 +222,7 @@ jobs:
 
               if result.returncode == 0:
                   print(f"PR #{number}: auto-merge enabled.")
+                  print(result.stdout)
               else:
                   print(f"PR #{number}: unable to enable auto-merge.")
                   print(result.stderr)
