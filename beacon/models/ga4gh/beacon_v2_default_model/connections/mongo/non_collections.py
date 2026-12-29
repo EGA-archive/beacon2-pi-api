@@ -290,9 +290,19 @@ def get_variants_of_dataset(self, dataset: SingleDatasetResponse):
     # Initialize the query syntax.
     query_count={}
     query_count["$or"]=[]
+    queryid={}
     # If the entry_id belongs to any dataset, build the query, otherwise, dataset is not found.
     if dataset.dataset == self.request_attributes.entry_id:
-        queryid={}
+        query={}
+        query_parameters, parameters_as_filters = apply_request_parameters(self, query, dataset.dataset)
+        if parameters_as_filters == True and query_parameters != {'$and': []}: # If there are request parameters that come from query string, reprocess the request parameters
+            queryid, parameters_as_filters = apply_request_parameters(self, query, dataset.dataset)
+            query_parameters={}
+        elif query_parameters != {'$and': []}: # Else, continue with the previous query build
+            queryid=query_parameters
+        elif query_parameters == {'$and': []}: # If the parameters didn't produce any query, restart the query dictionary.
+            query_parameters = {}
+            queryid={}
         queryid["datasetId"]=dataset.dataset
         query_count["$or"].append(queryid)
     else:
@@ -300,7 +310,7 @@ def get_variants_of_dataset(self, dataset: SingleDatasetResponse):
         dataset.exists=False
         return dataset
     # Process filters
-    query = apply_filters(self, query_count, self.request_attributes.qparams.query.filters, {}, dataset.dataset)
+    query = apply_filters(self, query_count, self.request_attributes.qparams.query.filters, queryid, dataset.dataset)
     # Save the include, limit and skip parameters so they are used later.
     include = self.request_attributes.qparams.query.includeResultsetResponses
     limit = self.request_attributes.qparams.query.pagination.limit
@@ -390,7 +400,7 @@ def get_variants_of_cohort(self, dataset: SingleDatasetResponse):
         dataset.dataset_count=0
         dataset.exists=False
         return dataset
-    # Process filters
+    # Process filters.
     query = apply_filters(self, dict_in, self.request_attributes.qparams.query.filters, {}, dataset.dataset)
     # Get the datasets ids found in the cohorts, otherwise, dataset for the cohort is not found.
     query_count={}
@@ -404,8 +414,19 @@ def get_variants_of_cohort(self, dataset: SingleDatasetResponse):
     for doc in docs:
         if doc["datasetId"] == dataset.dataset:
             self.request_attributes.entry_id = dataset.dataset
+    queryid={}
     if dataset.dataset == self.request_attributes.entry_id:
-        queryid={}
+        query={}
+        query_parameters, parameters_as_filters = apply_request_parameters(self, query, dataset.dataset)
+        if parameters_as_filters == True and query_parameters != {'$and': []}: # If there are request parameters that come from query string, reprocess the request parameters
+            queryid, parameters_as_filters = apply_request_parameters(self, query, dataset.dataset)
+            query_parameters={}
+        elif query_parameters != {'$and': []}: # Else, continue with the previous query build
+            queryid=query_parameters
+        elif query_parameters == {'$and': []}: # If the parameters didn't produce any query, restart the query dictionary.
+            query_parameters = {}
+            queryid={}
+        
         queryid["datasetId"]=dataset.dataset
         query_count["$or"].append(queryid)
     else:
@@ -413,7 +434,7 @@ def get_variants_of_cohort(self, dataset: SingleDatasetResponse):
         dataset.exists=False
         return dataset
     # Process filters.
-    query = apply_filters(self, query_count, self.request_attributes.qparams.query.filters, {}, dataset.dataset)
+    query = apply_filters(self, query_count, self.request_attributes.qparams.query.filters, queryid, dataset.dataset)
     if limit > 100 or limit == 0:
         limit = config.max_limit_of_records_per_dataset_in_a_page
     # Get the docs with the query syntax built.
