@@ -38,9 +38,15 @@ class ConnectionsForm(forms.Form):
         super(ConnectionsForm,self).__init__(*args,**kwargs)
 
         # assign a (computed, I assume) default value to the choice field
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py") as f:
+        base_dir = os.path.realpath("/home/app/web/beacon/connections")
+        target_dir = os.path.realpath(os.path.join(base_dir, self.dire))
+        if os.path.commonpath([base_dir, target_dir]) != base_dir:
+            raise forms.ValidationError("Invalid connection path")
+        conf_path = os.path.join(target_dir, "conf.py")
+
+        with open(conf_path) as f:
             lines = f.readlines()
-        with open("/home/app/web/beacon/connections/" + self.dire + "/conf.py", "r") as f:
+        with open(conf_path, "r") as f:
             for line in lines:
                 if 'database_host' in str(line):
                     placeholder = formatting_field(self, line)
