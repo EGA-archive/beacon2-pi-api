@@ -52,4 +52,4 @@ RUN apt-get update && \
 
 COPY . .
 
-WORKDIR .
+WORKDIR /
