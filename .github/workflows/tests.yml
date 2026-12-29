@@ -1,0 +1,736 @@
+name: Unit Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Python Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      mongodb:
+        image: mongo:8.2.7
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD: example
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --username root --password example --authenticationDatabase admin --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 10s
+
+      idp-db:
+        image: postgres:16
+        env:
+          POSTGRES_DB: keycloak
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin -d keycloak"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      BEACON_MONGO_CONF: /dev/null
+      database_host: 127.0.0.1
+      database_port: "27017"
+      database_user: root
+      database_password: example
+      database_name: beacon_test
+      database_auth_source: admin
+      database_certificate: ""
+      database_cafile: ""
+      database_max_pool_size: "20"
+      database_min_pool_size: "0"
+      database_server_selection_timeout_ms: "5000"
+      database_connect_timeout_ms: "5000"
+
+      BEACON_DISABLE_CONFIG_WATCHER: "true"
+      BEACON_TEST_CONFIG: "true"
+
+    steps:
+      # --------------------------------------------------
+      # PYTHON SETUP
+      # --------------------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Beacon filesystem
+        run: |
+          sudo ln -s "$GITHUB_WORKSPACE/beacon" /beacon
+          sudo mkdir -p /beacon/logs/log_files
+          sudo chmod -R 777 /beacon/logs
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Install coverage
+        run: |
+          python -m pip install coverage
+
+      - name: Configure Beacon filesystem paths
+        run: |
+          sudo ln -s "$GITHUB_WORKSPACE/beacon" /beacon
+          echo "127.0.0.1 idp" | sudo tee -a /etc/hosts > /dev/null
+
+      # --------------------------------------------------
+      # KEYCLOAK
+      # --------------------------------------------------
+
+      - name: Start Keycloak
+        run: |
+          docker run -d \
+            --name idp \
+            --add-host=host.docker.internal:host-gateway \
+            -p 8080:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD=secret \
+            -e KC_DB=postgres \
+            -e KC_DB_URL_HOST=host.docker.internal \
+            -e KC_DB_URL_PORT=5432 \
+            -e KC_DB_URL_DATABASE=keycloak \
+            -e KC_DB_USERNAME=admin \
+            -e KC_DB_PASSWORD=secret \
+            -e KC_HTTP_ENABLED=true \
+            -e KC_HTTP_RELATIVE_PATH=/auth \
+            -e KC_HOSTNAME=localhost \
+            -v "$GITHUB_WORKSPACE/beacon/auth/realms/beacon-realm.json:/opt/keycloak/data/import/Beacon-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.4 \
+            start-dev --import-realm
+
+      - name: Wait for Keycloak
+        run: |
+          set -euo pipefail
+
+          echo "Checking Keycloak startup..."
+
+          for attempt in $(seq 1 40); do
+            RUNNING=$(docker inspect \
+              --format='{{.State.Running}}' idp 2>/dev/null || echo "false")
+
+            if [ "$RUNNING" != "true" ]; then
+              echo "Keycloak container is not running."
+              docker ps -a
+              docker logs --tail 200 idp || true
+              exit 1
+            fi
+
+            HTTP_CODE=$(curl \
+              --connect-timeout 2 \
+              --max-time 3 \
+              --silent \
+              --output /dev/null \
+              --write-out '%{http_code}' \
+              http://127.0.0.1:8080/auth/realms/master \
+              || true)
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Keycloak is ready."
+              exit 0
+            fi
+
+            if [ $((attempt % 5)) -eq 0 ]; then
+              echo "Attempt $attempt/40 - HTTP status: $HTTP_CODE"
+              docker logs --tail 60 idp
+            fi
+
+            sleep 3
+          done
+
+          echo "Keycloak did not become ready within 120 seconds."
+          docker inspect idp --format '{{json .State}}'
+          docker logs --tail 200 idp
+          docker ps -a
+          exit 1
+
+      - name: Inspect Keycloak administrator bootstrap
+        run: |
+          echo "=== Keycloak startup messages ==="
+          docker logs idp 2>&1 | grep -Ei \
+            'bootstrap|admin|created|already exists|import|error' \
+            | tail -100 || true
+
+          echo "=== Keycloak admin-related environment ==="
+          docker exec idp printenv | grep '^KC_BOOTSTRAP_ADMIN_' || true
+
+          echo "=== Keycloak database configuration ==="
+          docker exec idp printenv | grep '^KC_DB' || true
+
+      - name: Verify Keycloak administrator login
+        run: |
+          set -euo pipefail
+
+          echo "Testing Keycloak administrator credentials..."
+
+          HTTP_CODE=$(curl \
+            --silent \
+            --show-error \
+            --output /tmp/keycloak-admin-response.json \
+            --write-out '%{http_code}' \
+            --request POST \
+            'http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token' \
+            --header 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'client_id=admin-cli' \
+            --data-urlencode 'username=admin' \
+            --data-urlencode 'password=secret')
+
+          echo "Administrator login HTTP status: $HTTP_CODE"
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "Administrator login failed."
+            python - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("/tmp/keycloak-admin-response.json")
+          if path.exists():
+              try:
+                  print(json.dumps(json.loads(path.read_text()), indent=2))
+              except json.JSONDecodeError:
+                  print(path.read_text())
+          PY
+            echo "=== Keycloak logs ==="
+            docker logs --tail 200 idp || true
+            exit 1
+          fi
+
+          echo "Keycloak administrator login successful."
+          rm -f /tmp/keycloak-admin-response.json
+
+      - name: Diagnose Keycloak administrator login
+        run: |
+          set -euo pipefail
+
+          HTTP_STATUS=$(curl -sS \
+            -o /tmp/keycloak-admin-response.json \
+            -w '%{http_code}' \
+            -X POST \
+            http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
+            -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'client_id=admin-cli' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'username=admin' \
+            --data-urlencode 'password=secret')
+
+          echo "HTTP status: $HTTP_STATUS"
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          response = json.loads(
+              Path("/tmp/keycloak-admin-response.json").read_text()
+          )
+
+          for key in ("error", "error_description", "token_type"):
+              if key in response:
+                  print(f"{key}: {response[key]}")
+
+          if "access_token" in response:
+              print("access_token: received (redacted)")
+          PY
+
+          echo "=== Keycloak recent logs ==="
+          docker logs --since 5m idp 2>&1 | grep -Ei \
+            'admin|authentication|credential|invalid|error|warn' | tail -80 || true
+
+      - name: Configure Keycloak test realm
+        run: |
+          set -euo pipefail
+
+          ADMIN_TOKEN=$(curl -fsS \
+            -X POST \
+            http://127.0.0.1:8080/auth/realms/master/protocol/openid-connect/token \
+            -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'client_id=admin-cli' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'username=admin' \
+            --data-urlencode 'password=secret' \
+            | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+          AUTH_HEADER="Authorization: Bearer ${ADMIN_TOKEN}"
+          BASE_URL="http://127.0.0.1:8080/auth/admin/realms/Beacon"
+
+          JANE_ID=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/users?username=jane&exact=true" \
+            | python -c '
+          import json,sys
+          users=json.load(sys.stdin)
+          if len(users) != 1:
+              raise SystemExit(f"Expected one jane user, found {len(users)}")
+          print(users[0]["id"])
+          ')
+
+          curl -fsS -X PUT \
+            -H "$AUTH_HEADER" \
+            -H 'Content-Type: application/json' \
+            "$BASE_URL/users/${JANE_ID}/reset-password" \
+            -d '{"type":"password","value":"hola","temporary":false}'
+
+          CLIENT_ID=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/clients?clientId=beacon" \
+            | python -c '
+          import json,sys
+          clients=json.load(sys.stdin)
+          if len(clients) != 1:
+              raise SystemExit(f"Expected one beacon client, found {len(clients)}")
+          print(clients[0]["id"])
+          ')
+
+          MAPPERS=$(curl -fsS \
+            -H "$AUTH_HEADER" \
+            "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models")
+
+          MAPPER_ID=$(printf '%s' "$MAPPERS" | python -c '
+          import json,sys
+          mappers=json.load(sys.stdin)
+          matches=[m["id"] for m in mappers if m["name"]=="aud"]
+          if len(matches)>1:
+              raise SystemExit("Multiple mappers named aud found")
+          print(matches[0] if matches else "")
+          ')
+
+          if [ -n "$MAPPER_ID" ]; then
+            curl -fsS -X DELETE \
+              -H "$AUTH_HEADER" \
+              "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models/${MAPPER_ID}"
+          fi
+
+          curl -fsS -X POST \
+            -H "$AUTH_HEADER" \
+            -H 'Content-Type: application/json' \
+            "$BASE_URL/clients/${CLIENT_ID}/protocol-mappers/models" \
+            -d '{
+              "name": "aud",
+              "protocol": "openid-connect",
+              "protocolMapper": "oidc-audience-mapper",
+              "consentRequired": false,
+              "config": {
+                "included.client.audience": "beacon",
+                "access.token.claim": "true",
+                "id.token.claim": "false"
+              }
+            }'
+
+          unset ADMIN_TOKEN AUTH_HEADER
+
+          echo "Jane's password and the aud mapper configured successfully."
+
+      # --------------------------------------------------
+      # MONGODB
+      # --------------------------------------------------
+
+      - name: Wait for MongoDB
+        run: |
+          python - <<'PY'
+          import time
+          from pymongo import MongoClient
+
+          client = MongoClient(
+              "mongodb://root:example@127.0.0.1:27017/?authSource=admin",
+              serverSelectionTimeoutMS=2000,
+          )
+
+          for attempt in range(30):
+              try:
+                  client.admin.command("ping")
+                  print("MongoDB is ready")
+                  break
+              except Exception:
+                  if attempt == 29:
+                      raise
+                  time.sleep(2)
+
+          client.close()
+          PY
+
+      - name: Import MongoDB test fixtures
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from pymongo import MongoClient
+          from bson import json_util
+
+          data_path = Path("beacon/connections/mongo/data/test/v2_2_0")
+
+          collections = [
+              "datasets",
+              "individuals",
+              "cohorts",
+              "analyses",
+              "biosamples",
+              "genomicVariations",
+              "runs",
+              "targets",
+              "caseLevelData",
+          ]
+
+          client = MongoClient(
+              "mongodb://root:example@127.0.0.1:27017/?authSource=admin"
+          )
+
+          client.drop_database("beacon_test")
+          db = client["beacon_test"]
+
+          for collection_name in collections:
+              fixture_file = data_path / f"{collection_name}.json"
+
+              if not fixture_file.is_file():
+                  raise FileNotFoundError(
+                      f"Missing MongoDB fixture: {fixture_file}"
+                  )
+
+              documents = json_util.loads(
+                  fixture_file.read_text(encoding="utf-8")
+              )
+
+              if not isinstance(documents, list):
+                  raise ValueError(
+                      f"{fixture_file} must contain a JSON array"
+                  )
+
+              if documents:
+                  result = db[collection_name].insert_many(
+                      documents,
+                      ordered=True,
+                  )
+                  print(
+                      f"{collection_name}: "
+                      f"{len(result.inserted_ids)} documents imported"
+                  )
+              else:
+                  print(f"{collection_name}: empty fixture")
+
+          client.close()
+          PY
+
+      - name: Configure test dataset permissions
+        run: |
+          cp beacon/tests/mock_conf_files/permissions/datasets_permissions.yml \
+             beacon/permissions/datasets/datasets_permissions.yml
+
+          test -s beacon/permissions/datasets/datasets_permissions.yml
+
+      - name: Insert MongoDB test synonyms
+        run: |
+          python - <<'PY'
+          from pymongo import MongoClient
+
+          client = MongoClient(
+              "mongodb://root:example@127.0.0.1:27017/?authSource=admin"
+          )
+
+          db = client["beacon_test"]
+
+          db.synonyms.insert_many([
+              {
+                  "id": "NCIT:C4872",
+                  "synonym": "MONDO:0004989",
+              }
+          ])
+
+          print("Test synonym inserted successfully")
+          client.close()
+          PY
+
+      - name: Enable EUCAIM model for tests
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          config_path = Path("beacon/conf/models/models_conf.yml")
+
+          with config_path.open("r", encoding="utf-8") as file:
+              models_config = yaml.safe_load(file)
+
+          models_config["EUCAIM"]["model_enabled"] = True
+
+          with config_path.open("w", encoding="utf-8") as file:
+              yaml.safe_dump(
+                  models_config,
+                  file,
+                  sort_keys=False,
+                  allow_unicode=True,
+              )
+
+          print("EUCAIM model enabled for CI tests")
+          PY
+
+      - name: Import EUCAIM metadata
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from pymongo import MongoClient
+          from bson import json_util
+
+          data_path = Path("beacon/connections/mongo/data/EUCAIM")
+
+          client = MongoClient(
+              "mongodb://root:example@127.0.0.1:27017/?authSource=admin"
+          )
+
+          db = client["beacon_test"]
+
+          fixtures = {
+              "CollectionsMetadata.json": "collections",
+              "PatientsMetadata.json": "patients",
+          }
+
+          for filename, collection_name in fixtures.items():
+              fixture_file = data_path / filename
+
+              if not fixture_file.is_file():
+                  raise FileNotFoundError(
+                      f"Missing EUCAIM fixture: {fixture_file}"
+                  )
+
+              documents = json_util.loads(
+                  fixture_file.read_text(encoding="utf-8")
+              )
+
+              if isinstance(documents, dict):
+                  documents = [documents]
+
+              if not isinstance(documents, list):
+                  raise ValueError(
+                      f"{fixture_file} must contain a JSON object or array"
+                  )
+
+              if documents:
+                  result = db[collection_name].insert_many(documents)
+                  print(
+                      f"{collection_name}: "
+                      f"{len(result.inserted_ids)} documents imported"
+                  )
+              else:
+                  print(f"{collection_name}: empty fixture")
+
+          client.close()
+          PY
+
+      - name: Extract MongoDB filtering terms
+        run: |
+          python -m beacon.connections.mongo.extract_filtering_terms
+
+      # --------------------------------------------------
+      # TEST IDP CONFIGURATION AND ACCESS TOKEN
+      # --------------------------------------------------
+
+      - name: Create test IdP configuration and obtain access token
+        env:
+          CLIENT_SECRET: "b26ca0f9-1137-4bee-b453-ee51eefbe7ba"
+        run: |
+          set -euo pipefail
+
+          mkdir -p beacon/auth/idp_providers
+
+          cat > beacon/auth/idp_providers/testing_idp.env <<'EOF'
+          CLIENT_ID='beacon'
+          WELL_KNOWN_ENDPOINT='http://idp:8080/auth/realms/Beacon/.well-known/openid-configuration'
+          ISSUER='http://localhost:8080/auth/realms/Beacon'
+          MUST_INCLUDE_BEACON_URL_IN_AUDIENCE='False'
+          EOF
+
+          curl --fail-with-body --silent --show-error \
+            --location \
+            --request POST \
+            'http://127.0.0.1:8080/auth/realms/Beacon/protocol/openid-connect/token' \
+            --header 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'grant_type=password' \
+            --data-urlencode 'client_id=beacon' \
+            --data-urlencode "client_secret=${CLIENT_SECRET}" \
+            --data-urlencode 'username=jane' \
+            --data-urlencode 'password=hola' \
+            --data-urlencode 'realm=Beacon' \
+            --data-urlencode 'scope=openid' \
+            --data-urlencode 'requested_token_type=urn:ietf:params:oauth:token-type:refresh_token' \
+            --output /tmp/keycloak-token-response.json
+
+          python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          response = json.loads(
+              Path("/tmp/keycloak-token-response.json").read_text(
+                  encoding="utf-8"
+              )
+          )
+
+          access_token = response.get("access_token")
+
+          if not access_token:
+              raise RuntimeError(
+                  "Keycloak did not return an access token"
+              )
+
+          tests_path = Path("beacon/auth/tests.py")
+          source = tests_path.read_text(encoding="utf-8")
+
+          pattern = re.compile(
+              r"(?m)^(\s*mock_access_token\s*=\s*)(['\"]).*?\2\s*$"
+          )
+
+          updated, count = pattern.subn(
+              lambda match: match.group(1) + repr(access_token),
+              source,
+              count=1,
+          )
+
+          if count != 1:
+              raise RuntimeError(
+                  "Could not find mock_access_token assignment in "
+                  "beacon/auth/tests.py"
+              )
+
+          tests_path.write_text(updated, encoding="utf-8")
+
+          print("Access token obtained and mock_access_token updated")
+          PY
+
+          rm -f /tmp/keycloak-token-response.json
+
+      # --------------------------------------------------
+      # RUN TESTS WITH COMBINED COVERAGE
+      # --------------------------------------------------
+
+      - name: Run main test suite
+        run: |
+          coverage run \
+            --branch \
+            --source=beacon \
+            --omit="beacon/tests/*" \
+            -m unittest beacon.tests.__main__ -v
+
+      - name: Run configuration tests
+        run: |
+          coverage run \
+            --append \
+            --branch \
+            --source=beacon \
+            --omit="beacon/tests/*" \
+            -m unittest beacon.tests.dif_conf_test -v
+
+      - name: Run exception tests
+        run: |
+          coverage run \
+            --append \
+            --branch \
+            --source=beacon \
+            --omit="beacon/tests/*" \
+            -m unittest beacon.tests.exception_tests -v
+
+      # --------------------------------------------------
+      # GENERATE AND UPLOAD COVERAGE
+      # --------------------------------------------------
+
+      - name: Generate coverage reports
+        if: always()
+        run: |
+          set -euo pipefail
+
+          if [ ! -f .coverage ]; then
+            echo "No coverage data was generated."
+            exit 0
+          fi
+
+          coverage json -o coverage.json
+          coverage report -m > coverage-summary.txt
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(
+              Path("coverage.json").read_text(encoding="utf-8")
+          )
+
+          totals = data["totals"]
+
+          percentage = totals["percent_covered"]
+          statements = totals["num_statements"]
+          covered = totals["covered_lines"]
+          missing = totals["missing_lines"]
+          branches = totals.get("num_branches", 0)
+          covered_branches = totals.get("covered_branches", 0)
+
+          summary = f"""Unit test coverage summary
+          =========================
+
+          Line coverage: {percentage:.2f}%
+          Covered statements: {covered}/{statements}
+          Missing statements: {missing}
+          Covered branches: {covered_branches}/{branches}
+          """
+
+          Path("coverage-summary.txt").write_text(
+              summary + "\nDetailed coverage\n-----------------\n"
+              + Path("coverage-summary.txt").read_text(encoding="utf-8"),
+              encoding="utf-8",
+          )
+
+          print(summary)
+          PY
+
+      - name: Upload coverage report
+        if: always() && hashFiles('coverage.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-coverage
+          path: |
+            coverage.json
+            coverage-summary.txt
+          retention-days: 30
+          if-no-files-found: warn
+
+      # --------------------------------------------------
+      # FAILURE DIAGNOSTICS
+      # --------------------------------------------------
+
+      - name: Show Keycloak logs if the job fails
+        if: failure()
+        run: |
+          echo "=== Keycloak container status ==="
+          docker ps -a --filter name=idp
+
+          echo "=== Keycloak container state ==="
+          docker inspect idp --format '{{json .State}}' || true
+
+          echo "=== Keycloak logs ==="
+          docker logs --tail 300 idp || true
+
+          echo "=== PostgreSQL logs ==="
+          docker logs --tail 100 \
+            $(docker ps -aq --filter ancestor=postgres:16 | head -1) \
+            || true
