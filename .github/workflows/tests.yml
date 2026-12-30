@@ -81,7 +81,7 @@ jobs:
           sudo chmod -R 777 /beacon/logs
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -705,7 +705,7 @@ jobs:
 
       - name: Upload coverage report
         if: always() && hashFiles('coverage.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-coverage
           path: |
