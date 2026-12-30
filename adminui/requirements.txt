@@ -25,4 +25,4 @@ aiohttp-autoreload==0.0.1
 django-allauth[idp-oidc]==65.23.3
 django-browser-reload==1.16.0
 Django==5.2.20
-requests==2.33.0
+requests==2.34.2
