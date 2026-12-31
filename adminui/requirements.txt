@@ -22,7 +22,7 @@ progressbar==2.5
 tqdm==4.62.3
 obonet==0.3.1
 aiohttp-autoreload==0.0.1
-django-allauth[idp-oidc]==65.23.3
+django-allauth[idp-oidc]==65.23.4
 django-browser-reload==1.21.0
 Django==5.2.20
 requests==2.34.2
