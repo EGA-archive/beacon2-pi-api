@@ -12,14 +12,14 @@ loguru==0.8.0
 pyyaml==6.0.1
 dataclasses-json==0.6.7
 pymongo[srv]==4.18.3
-pyopenssl==26.0.0
+pyopenssl==26.5.1
 coverage==7.18.0
 StrEnum==0.4.7
 pyhumps==3.8.0
 paramiko==5.0.0
 six==1.16.0
 progressbar==2.5
-tqdm==4.62.3
+tqdm==4.70.2
 obonet==0.3.1
 aiohttp-autoreload==0.0.1
 django-allauth[idp-oidc]==65.23.3
